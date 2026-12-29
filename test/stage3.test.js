@@ -185,7 +185,10 @@ test('campaign-load refuses the whole file for one bad row, and names every one'
   for (const line of [2, 3, 4, 5, 6]) assert.match(bad.err, new RegExp(`line ${line}: .* is not a number with its country code`));
   assert.match(bad.err, /line 7: has no name(.|\n)*line 8: the birthday(.|\n)*line 10: has 2 values for 3 columns/);
   assert.doesNotMatch(bad.err, /line 9/);
-  assert.match((await load('name,phone\nA,+61400000001')).err, /No Sales Dialer custom field is called "phone"/);
+  mock.requests.length = 0;
+  assert.match((await load('name,phone\nA,+61400000001')).err, /The file has no column called phone_number/);
+  assert.deepEqual(mock.requests, []);
+  assert.match((await load('name,phone_number,phone\nA,+61400000001,x')).err, /No Sales Dialer custom field is called "phone"/);
   assert.match((await load('name\nA')).err, /no column called phone_number/);
   assert.match((await load('name,name,phone_number\nA,B,+61400000001')).err, /two columns called "name"/);
   assert.match((await load('name,phone_number\n')).err, /no leads/);

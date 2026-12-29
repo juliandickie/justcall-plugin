@@ -330,11 +330,20 @@ test('a blank or short number is refused wherever a change can carry one', async
       ['sales-dialer-remove-contact-from-campaign', '--campaign_id', '1', '--phone_number', number],
       ['texts-groups-create', '--data', JSON.stringify({ body: 'Hi', group_name: 'G', justcall_number: '61700000000', members: [{ type: 'contact', phone_number: number }] })],
       ['bulk-import-contacts', '--data', JSON.stringify({ contacts: [{ phone_number: number }] })],
+      ['appointment-create', '--data', JSON.stringify({ ...sample({ type: 'object', fields: ENDPOINTS['appointment-create'].body }), customer_number: number })],
     ]) for (const yes of [[], ['--yes']]) assert.match((await justcall(...args, ...yes)).err, /at least 5 digits|phone_number is empty/, args.join(' '));
   }
   assert.deepEqual(mock.requests, []);
   mock.on['GET /sales_dialer/contacts'] = list([]);
   assert.equal((await justcall('sd-list-contact', '--phone_number', '123')).code, 0); // a search may be short
+});
+
+test('a number that is too short to check against the do-not-contact list is said', async () => {
+  mock.on['GET /contacts'] = list([]);
+  mock.on['GET /contacts/blacklist'] = list([{ contact_number: '390212345678', status: { dnd: false, dnm: true } }]);
+  const text = async (contact_number) => (await justcall('texts-new', '--data', JSON.stringify({ body: 'Hi', justcall_number: '61700000000', contact_number }))).err;
+  for (const number of ['5550123', '02123456']) assert.match(await text(number), new RegExp(`too short to check against the do-not-contact list: ${number}\\.`));
+  assert.doesNotMatch(await text('+390212345678'), /too short/);
 });
 
 test('a change by a number that nobody has warns that it can still reach others', async () => {
@@ -355,8 +364,10 @@ test('a preview of a group message names the members who asked for no messages',
     mock.on['GET /texts/groups/12'] = { json };
     assert.deepEqual((await justcall('texts-groups-messages-send', '12', '--data', JSON.stringify(message))).json().current, { ...json, restricted_members: found });
   }
-  mock.on['GET /texts/groups/12'] = { json: { group_name: 'G' } };
-  assert.match((await justcall('texts-groups-messages-send', '12', '--data', JSON.stringify(message))).err, /did not say who is in this group/);
+  for (const unknown of [undefined, [{ id: 1 }], [members[0], null], [{ number: '61400000000' }]]) {
+    mock.on['GET /texts/groups/12'] = { json: { group_name: 'G', members: unknown } };
+    assert.match((await justcall('texts-groups-messages-send', '12', '--data', JSON.stringify(message))).err, /did not give the number of everyone in this group/);
+  }
 });
 
 test('a preview shows what would be lost', async () => {
@@ -374,7 +385,7 @@ test('a preview shows what would be lost', async () => {
 
   mock.on['GET /contacts/5'] = { json: { data: { first_name: 'Emily' } } };
   assert.equal((await justcall('delete-contact', '--id', '5')).json().current.data.first_name, 'Emily');
-  mock.on['GET /texts/groups/12'] = { json: { group_name: 'Rentals', members: people(3) } };
+  mock.on['GET /texts/groups/12'] = { json: { group_name: 'Rentals', members: ['1', '2', '3'].map((n) => ({ phone_number: `6140000000${n}` })) } };
   mock.on['GET /contacts/blacklist'] = list([]);
   assert.equal((await justcall('texts-groups-messages-send', '12', '--data', '{"body":"Hi","justcall_number":"61700000000"}')).json().current.members.length, 3);
   assert.equal((await justcall('texts-groups-members-remove', '12', '--data', '{"members":[{"type":"contact","phone_number":"61400000000"}]}')).json().current.group_name, 'Rentals');
