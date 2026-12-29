@@ -16,6 +16,7 @@ If you have the local, git-ignored `docs/` folder, start at the newest file in `
 
 - **Every write is a preview until `--yes`,** and the rules in `rulesBroken` run both ways. A blank number once got past the preview, and JustCall deletes every contact that contains the number.
 - **Writes are never repeated,** except after a 429, which JustCall refuses before it does anything.
+- **A change counts as done only on exact wordings** (`GOOD_STATUS`), because JustCall can put the reason for a failure in the same field. The real API answers in words that its docs do not show, so add a wording once a real answer has shown it.
 - **A list that could be short is an error.** `Client.all` pages by number, and never by `next_page_link`, which can lose the filters.
 - **`needs-reply` keeps a person when in doubt,** and says why in `status`.
 - **Times come from the UTC fields,** shown on the owner's clock. `call_user_time` is on the clock of each agent.
@@ -26,5 +27,7 @@ If you have the local, git-ignored `docs/` folder, start at the newest file in `
 - **The tool lives in `scripts/`, not `bin/`,** because claude.ai refuses plugins that have a `bin/` folder.
 
 ## Work on it
+
+Make each change on a branch, and merge it through a pull request. A release also gets a tag, such as `v0.1.1`.
 
 `npm test`, then `claude plugin validate .`. The version is in `.claude-plugin/plugin.json`, with its notes in `CHANGELOG.md`.
