@@ -20,6 +20,7 @@ If you have the local, git-ignored `docs/` folder, start at the newest file in `
 - **`needs-reply` keeps a person when in doubt,** and says why in `status`.
 - **Times come from the UTC fields,** shown on the owner's clock. `call_user_time` is on the clock of each agent.
 - **Restrictions match on the last 8 digits** (`tail`), because one phone is stored in several ways. A false match only skips a lead.
+- **A message preview shows who it reaches** (`whoItReaches`). JustCall's own number filter finds only the whole number as saved, so it cannot prove that someone is not restricted.
 - **No default account.** See `pickAccount`.
 - **No MCP server.** JustCall hosts one, with fewer endpoints and no previews.
 - **The tool lives in `scripts/`, not `bin/`,** because claude.ai refuses plugins that have a `bin/` folder.

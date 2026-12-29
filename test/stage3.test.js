@@ -25,14 +25,14 @@ function activity(texts = []) {
 }
 
 test('report puts calls and texts side by side, and leaves nobody out', async () => {
-  activity([sms(1, 'Outgoing', { justcall_number: '+61 700 000 001' }), sms(2, 'Incoming'), sms(3, 'Outbound'), sms(4, 'Incoming', { agent_id: 3, agent_name: 'Lee' }), sms(6, 'Outgoing', { agent_id: '0', agent_name: '' }), sms(5, 'Incoming', { agent_id: null, agent_name: '', justcall_number: '61700000002' })]);
+  activity([sms(1, 'Outgoing', { justcall_number: '+61 700 000 001' }), sms(2, 'Incoming'), sms(3, 'Outbound'), sms(4, 'Incoming', { agent_id: 3, agent_name: 'Lee' }), sms(6, 'Outgoing', { agent_id: '0', agent_name: '' }), sms(7, 'Outgoing', { agent_id: undefined, agent_name: undefined }), sms(8, 'Outgoing', { agent_id: 4, agent_name: '' }), sms(5, 'Incoming', { agent_id: null, agent_name: '', justcall_number: '61700000002' })]);
   const month = ['report', '--from', '2026-12-01', '--to', '2026-12-28'];
   const agents = await justcall(...month);
   assert.equal(agents.code, 0, agents.err);
   assert.deepEqual(table(agents.out).map((r) => [r.who, r.total_calls, r.avg_talk_time, r.texts_sent, r.texts_received]), [
-    ['whole account', '9', '', '3', '3'], ['Sam', '7', '60', '2', '1'], ['Kim', '2', '', '0', '0'], ['Lee', '', '', '0', '1'], ['unassigned', '', '', '1', '1'],
+    ['whole account', '9', '', '5', '3'], ['Sam', '7', '60', '2', '1'], ['Kim', '2', '', '0', '0'], ['Lee', '', '', '0', '1'], ['unassigned', '', '', '2', '1'], ['4', '', '', '1', '0'],
   ]);
-  assert.match(agents.err, /WhatsApp messages and Sales Dialer calls are not included/);
+  assert.match(agents.err, /WhatsApp messages, RCS, group texts and Sales Dialer calls are not included/);
   const query = (route) => Object.fromEntries(mock.requests.findLast((r) => r.route === route).query);
   assert.deepEqual(query('/calls/analytics/agent'), { from_date: '2026-12-01', to_date: '2026-12-28' });
   assert.deepEqual([query('/texts').from_datetime, query('/texts').to_datetime], ['2026-12-01 00:00:00', '2026-12-28 23:59:59']);
@@ -223,7 +223,7 @@ test('campaign-load stops when it cannot tell what happened, and never says "fai
     assert.match(`${rows[0].note}\n${err}`, pattern);
   };
   const accepted = { json: { batch_id: 'B', import_status: 'Pending' } };
-  await ends((_, res) => { res.destroy(); }, null, 'unknown', /may or may not have happened(.|\n)*run the same command again/);
+  await ends((_, res) => { res.destroy(); }, null, 'unknown', /may or may not have happened(.|\n)*run a new preview, without --yes/);
   await ends(accepted, { status: 400, json: { message: 'no' } }, 'unknown', /Batch B was sent, but its result could not be read: HTTP 400/);
   await ends(accepted, accepted, 'unknown', /still importing after 10 minutes \(batch B\)/);
   assert.equal(slept.length, 121); // one before the refusal above, then 10 minutes

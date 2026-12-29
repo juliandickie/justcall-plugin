@@ -23,7 +23,12 @@ const sample = (field) => {
 };
 
 // Commands that need one thing out of several, which the field list cannot say.
+const TO = { data: { contact_number: '61400000000' } };
 const ALSO = {
+  'texts-new': TO,
+  'whatsapp-message-send': TO,
+  'rcs-message-send': TO,
+  'initiate-outbound-call': TO,
   'delete-contact': { flags: ['--id', '5'] },
   'sales-dialer-remove-contact-from-campaign': { flags: ['--contact_id', '5'] },
   'update-contact': { data: { id: 5 } },
@@ -41,7 +46,7 @@ test('every endpoint sends its own method, route, filters and body, and no write
     const filters = Object.entries(query).filter(([, f]) => f.required).flatMap(([q, f]) => [`--${q}`, String([sample(f)].flat()[0])]);
     const data = body && { ...sample({ type: 'object', fields: body }), ...ALSO[name]?.data };
     const args = [name, ...ids, ...filters, ...(ALSO[name]?.flags ?? []), ...(data ? ['--data', JSON.stringify(data)] : [])];
-    mock.on = { 'GET /contacts': list([]), 'GET /sales_dialer/contacts': list([]) };
+    mock.on = { 'GET /contacts': list([]), 'GET /contacts/blacklist': list([]), 'GET /sales_dialer/contacts': list([]) };
 
     if (!isRead(name)) {
       mock.requests.length = 0;
@@ -305,6 +310,19 @@ test('a wrong field or value is refused before anything is sent', async () => {
   }
   for (const id of ['', '.', '..']) await refused(/Usage: justcall call-get <id>/, 'call-get', id);
   assert.deepEqual(mock.requests, []);
+});
+
+test('a preview shows who a message or call would reach', async () => {
+  mock.on['GET /contacts'] = list([{ id: 1, name: 'Sam Lee' }, { id: 2, first_name: 'Sam', last_name: 'Lee' }]); // one copy for each agent
+  mock.on['GET /contacts/blacklist'] = list([{ contact_number: '0400 000 000', status: { blacklist: false, dnd: false, dnm: true } }]);
+  for (const name of ['texts-new', 'whatsapp-message-send', 'rcs-message-send', 'initiate-outbound-call']) {
+    const data = { ...sample({ type: 'object', fields: ENDPOINTS[name].body }), contact_number: '+61400000000' };
+    assert.deepEqual((await justcall(name, '--data', JSON.stringify(data))).json().current, { saved_as: ['Sam Lee'], restricted: ['dnm'] }, name);
+    assert.equal(mock.requests.find((r) => r.route === '/contacts').query.get('across_team'), 'true');
+    mock.requests.length = 0;
+    assert.match((await justcall(name, '--data', JSON.stringify({ ...data, contact_number: ' ' }), '--yes')).err, /at least 5 digits/, name);
+    assert.deepEqual(mock.requests, []);
+  }
 });
 
 test('a preview shows what would be lost', async () => {

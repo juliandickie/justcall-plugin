@@ -25,8 +25,9 @@ In Claude Code, run these two commands.
 ## Connect your account
 
 1. In JustCall, open your profile icon, then **APIs and Webhooks**.
-2. Ask Claude to "set up JustCall". It gives you a command to run in your own terminal.
-3. Paste the key and the secret when the command asks. The secret does not show on screen, and it never goes through the chat.
+2. Ask Claude to "set up JustCall". It gives you a command to copy.
+3. Open your terminal. On a Mac, that is the app called Terminal. On Windows, it is PowerShell. Paste the command there and press Enter.
+4. Paste the key and the secret when the command asks. The secret does not show on screen, and it never goes through the chat.
 
 The command tests the key and shows your phone lines, so that you can see it is the right account. It saves the key in `~/.config/justcall/accounts.json`, which only your user account can read.
 
@@ -45,18 +46,18 @@ The command tests the key and shows your phone lines, so that you can see it is 
 
 ## How it protects you
 
-- **Nothing is sent or changed without a yes.** Every command that sends, changes or deletes shows a preview until `--yes` is added. The preview shows what is there now, such as the call note that would be replaced.
-- **Do-not-call people stay out of campaigns.** Leads are checked against your Sales Dialer and JustCall lists, for every team member, under each of a contact's numbers, and however the number is written. If a list cannot be read, nobody is loaded.
+- **Nothing is sent or changed without a yes.** Every command that sends, changes or deletes shows a preview until `--yes` is added. The preview shows what is there now, such as the call note that would be replaced. For a message, it shows who the number belongs to and whether they asked not to be contacted.
+- **The campaign loader leaves out do-not-call people.** It checks each lead against your JustCall list, for every team member and under each of a contact's numbers, and against your Sales Dialer list. It does not matter how the number is written. If a list cannot be read, nobody is loaded.
 - **Nobody falls off the waiting list by accident.** An automatic text, a failed message or an unanswered callback does not count as a reply. The person stays on the list, with the reason.
-- **Part of a list is never passed off as the whole.** If records are missing, the command stops and says so.
+- **The ready-made jobs read every page.** If JustCall counts more records than it sends, they stop and say so. JustCall gives no count for contacts, so a gap there cannot be seen.
 - **Lost answers are not repeated.** If the connection drops during a change, the command says that the result is unknown instead of trying again.
-- **A blank or short phone number is refused,** because JustCall deletes every contact that contains the number.
+- **A blank or short phone number is refused** when you message, change or delete a contact. JustCall deletes every contact that contains the number, so a blank one could reach them all.
 
 It cannot know who agreed to be called or texted. That part, and the law in each country, stays with you.
 
 ## Use it without Claude
 
-The tool is a plain command, so a script or a scheduled job can run it.
+The tool is a plain command, so a script or a scheduled job can run it. Download this repository, open your terminal in its folder, and run these from there. On Windows, put `node` in front of each one.
 
 ```bash
 scripts/justcall help
@@ -83,8 +84,8 @@ Leads go in a CSV like [this template](skills/justcall/leads-template.csv). Resu
 ## Limits
 
 - JustCall has no test mode, so every account is live.
-- JustCall keeps calls and texts for 3 months, and call analytics for 4.
-- `needs-reply` does not cover RCS, group texts or Sales Dialer calls, and `report` does not cover WhatsApp or Sales Dialer calls.
+- The JustCall API gives calls and texts for the last 3 months, and call totals for the last 4. For older records, ask JustCall support.
+- `needs-reply` does not cover RCS, group texts or Sales Dialer calls, and `report` does not cover WhatsApp, RCS, group texts or Sales Dialer calls.
 - JustCall allows 30 to 90 requests a minute, depending on your plan, shared by every tool on your key. The command waits when it has to.
 
 JustCall also hosts its own [MCP server](https://developer.justcall.io/docs/mcp). It covers fewer endpoints and has no previews, but it works in apps where this plugin cannot run.
