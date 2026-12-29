@@ -133,6 +133,11 @@ test('a do-not-call entry holds however either number is written', async () => {
 });
 
 test('one phone is loaded once, however it is written', async () => {
+  dialer({ saved: [{ id: 1, phone_number: '0412 345 678', status: 'Active' }] });
+  assert.match((await load(leads('+61412345678'))).rows[0].note, /update saved details/);
+  mock.on['GET /sales_dialer/contacts/bulk_import/status/B'] = { json: { import_status: 'COMPLETED', results: [{ index: 0, status: 'Created' }] } };
+  assert.equal((await load(leads('+61412345678'), '--yes')).code, 0);
+  mock.requests.length = 0;
   dialer({ members: [{ id: 1, phone_number: '0412 345 678' }] });
   assert.deepEqual(outcome((await load(leads('+61412345678', '+61498765432', '+61 0498 765 432'))).rows), [['skipped', 'already in the campaign'], ['would add', ''], ['skipped', 'repeated in the file']]);
 });
@@ -224,6 +229,7 @@ test('campaign-load stops when it cannot tell what happened, and never says "fai
   assert.equal(slept.length, 121); // one before the refusal above, then 10 minutes
   await ends(accepted, { json: { batch_id: 'B', import_status: 'Completed' } }, 'unknown', /says nothing about this lead/);
   await ends(accepted, { json: { batch_id: 'B', import_status: 'Completed', results: [null] } }, 'unknown', /Batch B was sent, but its result could not be read/);
+  for (const odd of ['', 'Skipped']) await ends(accepted, { json: { batch_id: 'B', import_status: 'Completed', results: Array.from({ length: 250 }, (_, index) => ({ index, status: odd })) } }, 'unknown', /says nothing about this lead \(batch B\)/);
   await ends({ json: { status: 'error', status_code: 500 } }, null, 'unknown', /answered error/);
   await ends({ json: { import_status: 'Pending' } }, null, 'unknown', /no batch id/);
   await ends({ status: 400, json: { message: 'bad campaign' } }, null, 'failed', /bad campaign/);
