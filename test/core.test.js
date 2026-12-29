@@ -260,8 +260,10 @@ test('--all reads every page, wherever the list starts, and keeps the filters', 
 test('--all refuses to pass off part of a list as the whole', async () => {
   mock.on['GET /users'] = list(people(3), { total_count: 5 });
   assert.match((await justcall('users-list', '--all')).err, /gave 3 records and said there are 5/);
-  mock.on['GET /texts'] = list(people(3), { total_texts: 5 });
-  assert.match((await justcall('texts-list', '--all')).err, /gave 3 records and said there are 5/);
+  for (const total of ['total_texts', 'total']) {
+    mock.on['GET /texts'] = list(people(3), { [total]: 5 });
+    assert.match((await justcall('texts-list', '--all')).err, /gave 3 records and said there are 5/);
+  }
   mock.on['GET /contacts/blacklist'] = { json: { status: 'Something went wrong', data: [] } };
   assert.match((await justcall('list-blacklist-contacts', '--all')).err, /answered: Something went wrong/);
   mock.on['GET /contacts'] = { json: { status: 'Invalid agent id' } };

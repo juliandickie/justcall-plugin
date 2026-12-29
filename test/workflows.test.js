@@ -177,6 +177,8 @@ test('an account without WhatsApp is told so, and any other failure stops the li
     mock.on[`GET ${route}`] = list([]);
   }
   const odd = await fail('/calls', list([call('2026-12-28 09:00:00', 'Sideways', 'Missed')]));
+  const bare = await fail('/calls', list([missed('2026-12-28 09:00:00', { call_info: null })]));
+  assert.match(bare.err, /direction that this command does not know/);
   assert.match(odd.err, /direction that this command does not know \("Sideways"\)/);
 });
 
@@ -188,6 +190,8 @@ test('a restriction shows on any of the numbers of a person', async () => {
   assert.equal(await flags(contact('+61 400 000 001', { ...off, dnd: true })), 'dnd');
   assert.equal(await flags(contact('61400000009', { ...off, dnm: true }, [{ label: 'Work', number: ANNA }])), 'dnm');
   assert.equal(await flags(contact(ANNA, { ...off, dnd: true }), contact(ANNA, { Blacklist: '1', DND: '0' })), 'dnd blacklist');
+  assert.equal(await flags(contact('61400000009', { ...off, dnd: true }, ['61400000008', ANNA])), 'dnd');
+  assert.equal(await flags(contact(ANNA, { ...off, dnd: true }, '')), 'dnd');
   assert.equal(await flags(contact(ANNA, { blacklist: '0', dnd: 'false', dnm: 1 })), 'dnm');
   assert.equal(await flags(contact(ANNA, off), contact('61400000009', { ...off, dnd: true })), '');
   assert.equal(mock.requests.findLast((r) => r.route === '/contacts/blacklist').query.get('across_team'), 'true');
@@ -262,6 +266,8 @@ test('call-pack says what does not exist, and fails only when something went wro
 
   oneCall();
   mock.on['GET /calls_ai/5'] = { json: { data: { call_summary: 'x', call_transcription: [] } } };
+  assert.match((await pack()).missing[0], /transcript/);
+  mock.on['GET /calls_ai/5'] = { json: { data: { call_transcription: '' } } };
   assert.match((await pack()).missing[0], /transcript/);
   mock.on['GET /calls_ai/5'] = { json: { data: { call_transcription: { text: 'Hello' } } } };
   assert.match((await pack()).errors[0], /shape that this command does not know/);
