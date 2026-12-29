@@ -1,0 +1,429 @@
+import { afterEach, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { PassThrough, Readable } from 'node:stream';
+import { ENDPOINTS, accountsPath, isRead, saveAccount } from '../lib/api.mjs';
+import { run } from '../lib/cli.mjs';
+import { start } from './harness.js';
+import { list, startMock } from './mock.js';
+
+let mock; let dir; let env; let slept; let io; let justcall; let stop;
+beforeEach(async () => { ({ mock, dir, env, slept, io, justcall, stop } = await start()); });
+afterEach(() => stop());
+
+const people = (n, from = 1) => Array.from({ length: n }, (_, i) => ({ id: from + i }));
+
+// The smallest value that each field accepts, from the definitions themselves.
+const sample = (field) => {
+  if (field.enum) return field.enum[0];
+  if (field.type === 'array') return [sample(field.items)];
+  if (field.type === 'object') return Object.fromEntries(Object.entries(field.fields ?? {}).filter(([, f]) => f.required).map(([n, f]) => [n, sample(f)]));
+  return { string: 'x', number: 7, boolean: true }[field.type];
+};
+
+// Commands that need one thing out of several, which the field list cannot say.
+const ALSO = {
+  'delete-contact': { flags: ['--id', '5'] },
+  'sales-dialer-remove-contact-from-campaign': { flags: ['--contact_id', '5'] },
+  'update-contact': { data: { id: 5 } },
+  'update-contact-status': { data: { id: 5, add_to: ['dnd'] } },
+  'sd-bulk-delete-contacts': { data: { contact_ids: [5] } },
+  'sd-bulk-add-dnca': { data: { contact_ids: [5] } },
+  'sales-dialer-add-contact-to-campaign': { data: { contact_id: 5 } },
+};
+
+test('every endpoint sends its own method, route, filters and body, and no write goes out without --yes', async () => {
+  assert.equal(Object.keys(ENDPOINTS).length, 103);
+  for (const [name, { method, route, query = {}, body }] of Object.entries(ENDPOINTS)) {
+    if (name === 'call-recording-download') continue;
+    const ids = [...route.matchAll(/\{/g)].map((_, i) => `9${i}`);
+    const filters = Object.entries(query).filter(([, f]) => f.required).flatMap(([q, f]) => [`--${q}`, String([sample(f)].flat()[0])]);
+    const data = body && { ...sample({ type: 'object', fields: body }), ...ALSO[name]?.data };
+    const args = [name, ...ids, ...filters, ...(ALSO[name]?.flags ?? []), ...(data ? ['--data', JSON.stringify(data)] : [])];
+    mock.on = { 'GET /contacts': list([]), 'GET /sales_dialer/contacts': list([]) };
+
+    if (!isRead(name)) {
+      mock.requests.length = 0;
+      const preview = await justcall(...args);
+      assert.equal(preview.json().dry_run, true, name);
+      assert.deepEqual(mock.writes(), [], `${name} wrote during a preview`);
+      args.push('--yes');
+    }
+    mock.requests.length = 0;
+    const done = await justcall(...args);
+    assert.equal(done.code, 0, `${name}: ${done.err}`);
+    const [sent] = mock.requests;
+    assert.equal(`${sent.method} /v2.1${sent.route}`, `${method} ${ids.reduce((r, id) => r.replace(/\{\w+\}/, id), route)}`);
+    assert.deepEqual(sent.body, data, name);
+    for (const q of Object.keys(query).filter((k) => query[k].required)) assert.ok(sent.query.has(q), `${name} lost ${q}`);
+  }
+});
+
+test('the key goes in the header, and never into a message', async () => {
+  await justcall('users-list');
+  assert.equal(mock.requests[0].headers.authorization, 'key:secret');
+  assert.equal(mock.requests[0].headers['x-justcall-client'], 'justcall-plugin');
+  mock.key = 'something else'; // the mock repeats the key that it was sent
+  const refused = await justcall('users-list');
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /HTTP 401: bad credentials \*\*\*:\*\*\*/);
+
+  mock.key = 'livekey:livesecret'; // saved with the line endings of a Windows file
+  Object.assign(env, { JUSTCALL_API_KEY: 'livekey\r', JUSTCALL_API_SECRET: 'livesecret\r\n' });
+  const windows = await justcall('users-list', '--account', 'environment');
+  assert.equal(windows.code, 0, windows.err);
+  mock.next = [{ status: 400, json: { message: `${'x'.repeat(495)}livesecret` } }]; // a secret at the cut
+  assert.doesNotMatch((await justcall('users-list', '--account', 'environment')).err, /live/);
+  mock.next = [{ json: { status_code: 401, status: 'Invalid key livekey:livesecret' } }];
+  assert.doesNotMatch((await justcall('users-list', '--account', 'environment')).err, /live/);
+
+  Object.assign(env, { JUSTCALL_API_KEY: 'abc123', JUSTCALL_API_SECRET: 'abc' }); // one inside the other
+  assert.doesNotMatch((await justcall('users-list', '--account', 'environment')).err, /123/);
+});
+
+test('a contact command without a real id or number is refused, with or without --yes', async () => {
+  for (const number of ['+', '12', '+1 (2']) {
+    for (const yes of [[], ['--yes']]) {
+      assert.match((await justcall('delete-contact', '--contact_number', number, '--across_team', 'true', ...yes)).err, /at least 5 digits/);
+      assert.match((await justcall('update-contact', '--data', JSON.stringify({ contact_number: number, first_name: 'X' }), ...yes)).err, /at least 5 digits/);
+    }
+  }
+  assert.match((await justcall('delete-contact', '--contact_number', '', '--yes')).err, /contact_number is empty/);
+  assert.match((await justcall('texts-list', '--contact_number', ' ')).err, /contact_number is empty/);
+  assert.match((await justcall('contacts-list', '--status', '')).err, /status is empty/);
+  assert.match((await justcall('delete-contact', '--across_team', 'true', '--yes')).err, /at least 5 digits/);
+  assert.match((await justcall('update-contact-status', '--data', '{"add_to":["dnd"]}', '--yes')).err, /at least 5 digits/);
+  assert.match((await justcall('update-contact-status', '--data', '{"id":5,"add_to":["dnd"],"remove_from":["blacklist"]}', '--yes')).err, /give one of add_to and remove_from/);
+  // A preview by id shows one contact, and a number next to it could reach more.
+  assert.match((await justcall('delete-contact', '--id', '5', '--contact_number', '61400000000')).err, /ignores contact_number when id is given/);
+  assert.match((await justcall('update-contact-status', '--data', '{"id":5,"contact_number":"61400000000","add_to":["dnd"]}')).err, /ignores contact_number when id is given/);
+  for (const data of ['{}', '{"contact_ids":[]}', '{"contact_ids":[],"contact_numbers":[]}', '{"contact_ids":[1],"contact_numbers":["61400000000"]}']) {
+    assert.match((await justcall('sd-bulk-delete-contacts', '--data', data, '--yes')).err, /give one of contact_ids and contact_numbers/);
+  }
+  assert.deepEqual(mock.requests, []);
+});
+
+test('two fields are refused when JustCall would use only one of them', async () => {
+  const people = { contact_number: '61400000000', justcall_number: '61700000000' };
+  const send = (name, data) => justcall(name, '--yes', '--data', JSON.stringify(data));
+  assert.match((await send('whatsapp-message-send', { ...people, template_id: 1, body: 'Hi Anna' })).err, /ignores body when template_id is given/);
+  assert.match((await send('rcs-message-send', { contact_number: '61400000000', rcs_phone_id: 1, template_id: 1, media_url: 'https://x.test/a.png' })).err, /ignores media_url/);
+  assert.match((await send('sales-dialer-add-contact-to-campaign', { campaign_id: 1, contact_id: 5, phone_number: '61400000000' })).err, /give one of contact_id and phone_number/);
+  assert.match((await justcall('call-list', '--ivr_digit', '0', '--call_type', 'INCOMING_MISSED')).err, /ignores call_type when ivr_digit is given/);
+  assert.deepEqual(mock.requests, []);
+  assert.equal((await send('whatsapp-message-send', { ...people, template_id: 1, media_url: 'https://x.test/a.png' })).code, 0);
+});
+
+test('--data can be a file or stdin', async () => {
+  const data = '{"contact_number":"61400000000"}';
+  const file = path.join(dir, 'data.json');
+  await writeFile(file, data);
+  await justcall('texts-checkreply', '--data', file);
+  io.stdin = Readable.from([data]);
+  await justcall('texts-checkreply', '--data', '-');
+  assert.deepEqual(mock.requests.map((r) => r.body), [JSON.parse(data), JSON.parse(data)]);
+});
+
+test('an option that takes one value is refused when it is given twice', async () => {
+  assert.match((await justcall('texts-list', '--contact_number', '61400000001', '--contact_number', '61400000002')).err, /--contact_number takes one value/);
+  assert.deepEqual(mock.requests, []);
+});
+
+test('an id cannot reach another endpoint', async () => {
+  await justcall('call-get', '5/journey?x=1');
+  assert.equal(mock.requests[0].route, '/calls/5%2Fjourney%3Fx%3D1');
+});
+
+test('a write does not follow a redirect, which would drop it', async () => {
+  mock.on['POST /texts/new'] = { status: 302, headers: { location: `${mock.base}/v2.1/users` }, json: {} };
+  const moved = await justcall('texts-new', '--yes', '--data', '{"body":"Hi","contact_number":"+61400000000","justcall_number":"+61700000000"}');
+  assert.equal(moved.code, 1);
+  assert.match(moved.err, /HTTP 302/);
+  assert.equal(mock.requests.length, 1);
+});
+
+test('a list filter given twice is sent twice', async () => {
+  await justcall('contacts-list', '--status', 'dnd', '--status', 'blacklist');
+  assert.deepEqual(mock.requests[0].query.getAll('status'), ['dnd', 'blacklist']);
+});
+
+test('reads repeat after a dropped connection or a server error, and writes never do', async () => {
+  mock.next = ['drop', { status: 502, json: {} }];
+  assert.equal((await justcall('users-list')).code, 0);
+  assert.equal(mock.requests.length, 3);
+
+  const text = ['texts-new', '--yes', '--data', '{"body":"Hi","contact_number":"+61400000000","justcall_number":"+61700000000"}'];
+  for (const failure of ['drop', { status: 500, json: { message: 'oops' } }]) {
+    mock.requests.length = 0;
+    mock.next = [failure];
+    const lost = await justcall(...text);
+    assert.equal(lost.code, 1);
+    assert.match(lost.err, /may or may not have happened/);
+    assert.equal(mock.requests.length, 1);
+  }
+});
+
+test('a refused request waits by the clock of JustCall, not of this computer', async () => {
+  const anHourAgo = Date.now() - 3_600_000;
+  const headers = { date: new Date(anHourAgo).toUTCString(), 'x-rate-limit-burst-reset': String(Math.floor(anHourAgo / 1000) + 20) };
+  mock.next = [{ status: 429, headers, json: {} }];
+  const text = await justcall('texts-new', '--yes', '--data', '{"body":"Hi","contact_number":"+61400000000","justcall_number":"+61700000000"}');
+  assert.equal(text.code, 0, text.err);
+  assert.equal(mock.requests.length, 2); // a 429 never ran, so even a write goes again
+  assert.deepEqual(slept, [20]);
+});
+
+test('a refusal with no headers still waits, and gives up in the end', async () => {
+  mock.next = Array(5).fill({ status: 429, json: { message: 'slow down' } });
+  const result = await justcall('users-list');
+  assert.match(result.err, /refused this 5 times.*slow down/);
+  assert.deepEqual(slept, [5, 10, 20, 40]);
+});
+
+test('an hourly limit stops at once', async () => {
+  const now = Date.now();
+  mock.next = [{ status: 429, json: {}, headers: { date: new Date(now).toUTCString(), 'x-rate-limit-remaining': '0', 'x-rate-limit-reset': String(Math.floor(now / 1000) + 1200) } }];
+  assert.match((await justcall('users-list')).err, /hourly JustCall limit is used up. It resets in 20 minutes/);
+  assert.equal(mock.requests.length, 1);
+});
+
+test('the last request of a minute makes the next one wait', async () => {
+  const now = Date.now();
+  mock.on['GET /users'] = list(people(3));
+  mock.next = [{ json: { data: people(3) }, headers: { date: new Date(now).toUTCString(), 'x-rate-limit-burst-remaining': '0', 'x-rate-limit-burst-reset': String(Math.floor(now / 1000) + 30) } }];
+  assert.equal((await justcall('users-list', '--all')).json().length, 3);
+  assert.deepEqual(slept, [30]);
+});
+
+test('a failure inside a 200 answer is a failure', async () => {
+  const remove = ['delete-contact', '--id', '5', '--yes'];
+  for (const json of [{ status: 'failed' }, { status: 'error', message: 'no' }, { status_code: 404 }, { status: 'Contact not found' }, { status_code: 401, status: '' }]) {
+    mock.on['DELETE /contacts'] = { json };
+    assert.equal((await justcall(...remove)).code, 1, JSON.stringify(json));
+  }
+  mock.on['DELETE /contacts'] = { bytes: '<html>' };
+  assert.match((await justcall(...remove)).err, /not JSON.*may or may not/);
+  mock.on['GET /texts'] = { json: { status: 'error', data: [] } };
+  assert.equal((await justcall('texts-list')).code, 1);
+  // A read can use "status" for the record itself.
+  mock.on['GET /sales_dialer/campaigns/1'] = { json: { id: 1, status: 'Completed' } };
+  assert.equal((await justcall('sales-dialer-campaign-get', '1')).code, 0);
+});
+
+test('a bulk change that leaves people out says so', async () => {
+  const add = ['bulk-add-contacts-to-blacklist', '--yes', '--data', '{"add_to":["dnd"],"contact_numbers":["61400000000"]}'];
+  mock.on['POST /contacts/bulk-add/blacklist'] = { json: { status: 'success', data: { failed: { numbers: ['61400000000'], agent_ids: [1] }, skipped: { numbers: [] } } } };
+  const partial = await justcall(...add);
+  assert.equal(partial.code, 1);
+  assert.match(partial.err, /did not do all of this \(1 /);
+  assert.equal(partial.json().data.failed.numbers[0], '61400000000');
+  mock.on['POST /contacts/bulk-add/blacklist'] = { json: { status: 'success', data: { failed: [], skipped: [] } } };
+  assert.equal((await justcall(...add)).code, 0);
+
+  mock.on['PUT /sales_dialer/campaigns/contacts/timezone'] = { json: { status: 'success', data: { results: [{ contact_id: 1, status: 'success' }, { contact_id: 2, status: 'Failed' }] } } };
+  assert.match((await justcall('sales-dialer-update-campaign-contacts-timezone', '--yes', '--data', '{"campaign_id":1,"contacts":[{"contact_id":1},{"contact_id":2}]}')).err, /\(1 /);
+  mock.on['POST /sales_dialer/contacts/bulk-delete'] = { json: { status: 'success', data: { deleted: [], skipped: ['1', '2'], skipped_ids: [3] } } };
+  assert.match((await justcall('sd-bulk-delete-contacts', '--yes', '--data', '{"contact_ids":[3]}')).err, /\(3 /);
+  mock.on['POST /sales_dialer/contacts/bulk_import'] = { json: { batch_id: 'B', import_status: 'Pending', import_summary: { rejected: 2 } } };
+  const load = ['bulk-import-contacts', '--yes', '--data', '{"contacts":[{"phone_number":"1"}]}'];
+  assert.match((await justcall(...load)).err, /\(2 /);
+  mock.on['POST /sales_dialer/contacts/bulk_import'] = { json: { batch_id: 'B', import_status: 'Failed', import_summary: { received: 250, rejected: 2 } } };
+  assert.match((await justcall(...load)).err, /\(250 /);
+  mock.on['POST /sales_dialer/contacts/bulk_import'] = { json: { batch_id: 'B', import_status: 'Failed', import_summary: { received: 0, rejected: 0 } } };
+  assert.equal((await justcall(...load)).code, 1);
+  mock.on['POST /whatsapp/messages/send'] = { json: { id: 1, delivery_status: 'failed', failure_reason: 'Invalid number' } };
+  const message = await justcall('whatsapp-message-send', '--yes', '--data', '{"contact_number":"61400000000","justcall_number":"61700000000","body":"Hi"}');
+  assert.equal(message.code, 1);
+  assert.match(message.out, /Invalid number/);
+});
+
+test('looking for a reply needs no --yes', async () => {
+  assert.equal((await justcall('texts-checkreply', '--data', '{"contact_number":"61400000000"}')).code, 0);
+  assert.equal(mock.requests[0].method, 'POST');
+});
+
+test('--all reads every page, wherever the list starts, and keeps the filters', async () => {
+  for (const start of [0, 1]) {
+    mock.requests.length = 0;
+    mock.on['GET /contacts'] = list(people(1200), { start }); // no current_page and no total
+    const all = (await justcall('contacts-list', '--all', '--across_team', 'true')).json();
+    assert.equal(new Set(all.map((c) => c.id)).size, 1200, `a list that starts at page ${start}`);
+    assert.equal(all.length, 1200);
+    for (const { query } of mock.requests) assert.equal(query.get('across_team'), 'true');
+    assert.equal(mock.requests[0].query.get('per_page'), '500');
+  }
+  mock.on['GET /contacts'] = list([]);
+  assert.deepEqual((await justcall('contacts-list', '--all')).json(), []);
+});
+
+test('--all refuses to pass off part of a list as the whole', async () => {
+  mock.on['GET /users'] = list(people(3), { total_count: 5 });
+  assert.match((await justcall('users-list', '--all')).err, /gave 3 records and said there are 5/);
+  mock.on['GET /texts'] = list(people(3), { total_texts: 5 });
+  assert.match((await justcall('texts-list', '--all')).err, /gave 3 records and said there are 5/);
+  mock.on['GET /contacts/blacklist'] = { json: { status: 'Something went wrong', data: [] } };
+  assert.match((await justcall('list-blacklist-contacts', '--all')).err, /answered: Something went wrong/);
+  mock.on['GET /contacts'] = { json: { status: 'Invalid agent id' } };
+  assert.match((await justcall('contacts-list', '--all')).err, /answered: Invalid agent id/);
+  let reads = 0; // a dialer call whose note changes between two reads of the same page
+  mock.on['GET /sales_dialer/calls'] = ({ query }) => ({ json: { data: Number(query.get('page')) < 2 ? [{ call_id: 1, notes: `read ${reads++}` }] : [] } });
+  assert.equal((await justcall('sales-dialer-call-list', '--all')).json().length, 1);
+  mock.on['GET /contacts/blacklist'] = list([{ ref_id: 'a' }, { ref_id: 'b' }, { name: 'no id' }, { name: 'none here either' }]);
+  assert.equal((await justcall('list-blacklist-contacts', '--all')).json().length, 4);
+  mock.on['GET /users'] = { json: { status: 'success' } };
+  assert.match((await justcall('users-list', '--all')).err, /no list of records/);
+  assert.match((await justcall('users-list', '--all', '--page', '2')).err, /leave out --page/);
+  assert.match((await justcall('contacts-list', '--all', '--last_contact_id_fetched', '5')).err, /leave out --last_contact_id_fetched/);
+  mock.on['GET /sales_dialer/campaigns/contacts'] = list(people(3), { total_count: 5 });
+  const campaign = await justcall('sales-dialer-campaign-contacts-list', '--campaign_id', '1', '--all');
+  assert.equal(campaign.code, 0);
+  assert.match(campaign.err, /includes past contacts/);
+});
+
+test('a wrong field or value is refused before anything is sent', async () => {
+  const refused = async (pattern, ...argv) => {
+    const { code, err } = await justcall(...argv);
+    assert.equal(code, 1);
+    assert.match(err, pattern);
+  };
+  await refused(/Unknown option '--contact_no'/, 'contacts-list', '--contact_no', '1');
+  await refused(/status\[0\] must be one of: blacklist, dnd, dnm/, 'contacts-list', '--status', 'blocked');
+  await refused(/per_page can be at most 20/, 'call-ai-list', '--per_page', '100');
+  await refused(/across_team must be true or false/, 'contacts-list', '--across_team', 'yes');
+  await refused(/campaign_id is required/, 'sales-dialer-campaign-contacts-list');
+  await refused(/agent_id must be a number/, 'call-list', '--agent_id', 'sam');
+  await refused(/contact_no is not a field here(.|\n)*contact_number is required/, 'texts-new', '--data', '{"body":"x","justcall_number":"1","contact_no":"2"}');
+  await refused(/across_team must be true or false/, 'create-contact', '--data', '{"first_name":"A","contact_number":"1","across_team":"false"}');
+  await refused(/contacts has 251 items, and JustCall takes at most 250/, 'bulk-import-contacts', '--data', JSON.stringify({ contacts: Array(251).fill({ phone_number: '1' }) }));
+  await refused(/contacts\[0\].phone is not a field here/, 'bulk-import-contacts', '--data', '{"contacts":[{"phone":"1"}]}');
+  await refused(/not valid JSON/, 'texts-new', '--data', '{nope');
+  for (const who of [[], ['--contact_id', '2', '--remove_all', 'true'], ['--phone_number', '61400000000', '--remove_all', 'true']]) {
+    await refused(/and remove_all, and only one/, 'sales-dialer-remove-contact-from-campaign', '--campaign_id', '1', ...who, '--yes');
+  }
+  for (const id of ['', '.', '..']) await refused(/Usage: justcall call-get <id>/, 'call-get', id);
+  assert.deepEqual(mock.requests, []);
+});
+
+test('a preview shows what would be lost', async () => {
+  mock.on['GET /calls/5'] = { json: { data: { id: 5, call_info: { notes: 'the old note' } } } };
+  const note = await justcall('call-update', '5', '--data', '{"notes":"new"}');
+  assert.equal(note.json().current.data.call_info.notes, 'the old note');
+  assert.match(note.err, /nothing was sent or changed/);
+
+  mock.on['GET /contacts'] = list(people(2));
+  assert.equal((await justcall('delete-contact', '--contact_number', '61400000000', '--across_team', 'true')).json().current.length, 2);
+  assert.deepEqual(['contact_number', 'across_team'].map((q) => mock.requests.at(-1).query.get(q)), ['61400000000', 'true']);
+  assert.equal((await justcall('update-contact', '--data', '{"id":5,"contact_number":"61400000009"}')).code, 0); // a new number for one contact
+  await justcall('update-contact-status', '--data', '{"contact_number":"61400000000","across_team":true,"remove_from":["dnd"]}');
+  assert.equal(mock.requests.at(-1).query.get('across_team'), 'true');
+
+  mock.on['GET /contacts/5'] = { json: { data: { first_name: 'Emily' } } };
+  assert.equal((await justcall('delete-contact', '--id', '5')).json().current.data.first_name, 'Emily');
+  mock.on['GET /texts/groups/12'] = { json: { group_name: 'Rentals', members: people(3) } };
+  assert.equal((await justcall('texts-groups-messages-send', '12', '--data', '{"body":"Hi","justcall_number":"61700000000"}')).json().current.members.length, 3);
+  assert.equal((await justcall('texts-groups-members-remove', '12', '--data', '{"members":[{"type":"contact","phone_number":"61400000000"}]}')).json().current.group_name, 'Rentals');
+
+  mock.on['GET /sales_dialer/contacts'] = list([{ id: 1, phone_number: '+61 400 000 000' }, { id: 2, phone_number: '61400000000' }, { id: 3, phone_number: '61400000003' }, { id: 4, phone_number: '1' }]);
+  const gone = async (data) => (await justcall('sd-bulk-delete-contacts', '--data', JSON.stringify(data))).json().current.map((c) => c.id);
+  assert.deepEqual(await gone({ contact_numbers: ['61400000000'] }), [1, 2]);
+  assert.deepEqual(await gone({ contact_ids: [3] }), [3]);
+  assert.deepEqual(await gone({ contact_ids: ['03'], contact_numbers: [] }), [3]);
+  mock.on['GET /sales_dialer/contacts'] = list([{ id: 1, phone_number: '' }]);
+  assert.deepEqual(await gone({ contact_numbers: ['61400000000', ''] }), []);
+
+  mock.on['GET /sales_dialer/campaigns/contacts'] = list(people(150));
+  assert.deepEqual((await justcall('sales-dialer-remove-contact-from-campaign', '--campaign_id', '1', '--remove_all', 'true')).json().current, { contacts_that_would_go: 150 });
+  assert.deepEqual(mock.writes(), []);
+});
+
+const WAV = Buffer.concat([Buffer.from('RIFF....WAVE'), Buffer.alloc(5000)]);
+test('a recording is saved only when it is one, and only when it is whole', async () => {
+  const fileHost = await startMock();
+  try {
+    fileHost.key = undefined; // refuses any request that carries the JustCall key
+    const route = 'GET /calls/5/recording/download';
+    const target = path.join(dir, 'call.wav');
+    const download = () => justcall('call-recording-download', '5', '--out', target);
+    const files = async () => (await readdir(dir)).filter((f) => f.startsWith('call'));
+
+    mock.on[route] = { status: 302, headers: { location: `${fileHost.base}/v2.1/file` } };
+    fileHost.on['GET /file'] = { bytes: WAV };
+    assert.equal((await download()).json().file, target);
+    assert.deepEqual(await readFile(target), WAV);
+    await rm(target);
+
+    mock.on[route] = { bytes: Buffer.from('<html>Sorry</html>') };
+    assert.match((await download()).err, /not a recording/);
+    mock.on[route] = (_, res) => { res.writeHead(200, { 'content-length': WAV.length }); res.write(WAV.subarray(0, 1000)); setTimeout(() => res.destroy(), 20); };
+    assert.equal((await download()).code, 1);
+    mock.on[route] = { status: 404, json: { message: 'no recording' } };
+    assert.match((await download()).err, /HTTP 404: no recording/);
+    assert.deepEqual(await files(), []);
+
+    mock.on[route] = { bytes: WAV };
+    assert.match((await justcall('call-recording-download', '5', '--out', path.join(dir, 'missing', 'x.wav'))).err, /^account: main\nerror: ENOENT/);
+    assert.match((await justcall('call-recording-download', '5')).err, /--out <file> is required/);
+  } finally {
+    fileHost.stop();
+  }
+});
+
+test('with several accounts, the user must choose', async () => {
+  assert.equal((await stat(accountsPath(env))).mode & 0o777, 0o600);
+  await saveAccount('other', { api_key: 'k2', api_secret: 's2' }, env);
+  assert.match((await justcall('users-list')).err, /Add --account with one of: main, other/);
+  mock.key = 'k2:s2';
+  assert.equal((await justcall('users-list', '--account', 'other')).code, 0);
+  assert.match((await justcall('users-list', '--account', 'nobody')).err, /No account named "nobody"/);
+  assert.equal((await justcall('accounts')).out, 'main\nother');
+});
+
+test('a damaged accounts file is not quoted in the error', async () => {
+  await writeFile(accountsPath(env), '{"main":{"api_key":"key","api_secret":"livesecret"');
+  const { err } = await justcall('users-list');
+  assert.match(err, /accounts\.json is not valid JSON/);
+  assert.doesNotMatch(err, /livesecret/);
+});
+
+test('environment variables are one more account', async () => {
+  env.JUSTCALL_API_KEY = 'key';
+  assert.match((await justcall('users-list', '--account', 'environment')).err, /needs both/);
+  env.JUSTCALL_API_SECRET = 'secret';
+  assert.match((await justcall('users-list')).err, /one of: main, environment/);
+  assert.equal((await justcall('users-list', '--account', 'environment')).code, 0);
+});
+
+test('setup hides the secret, proves the key, and only runs in a terminal', async () => {
+  mock.key = 'k3:s3';
+  mock.on['GET /phone-numbers'] = { json: { data: [{ justcall_line_name: 'Sales', justcall_number: '61700000000' }] } };
+  const setup = async (typed, tty = true) => {
+    const stdin = Object.assign(new PassThrough(), { isTTY: tty, setRawMode() {} });
+    const shown = []; const out = [];
+    const stdout = { write: (chunk) => { shown.push(String(chunk)); return true; } };
+    setTimeout(() => stdin.write(typed[0]), 10);
+    setTimeout(() => stdin.write(typed[1]), 40);
+    const code = await run(['setup', 'third'], { base: mock.base, env, out: (s) => out.push(s), err: (s) => out.push(s), stdin, stdout });
+    return { code, shown: shown.join(''), out: out.join('\n') };
+  };
+  for (const first of ['k3\r', 'k3\rs3\r', 'k3\rs3']) { // a secret pasted with the key is dropped, then typed again
+    const good = await setup([first, 's3\r']);
+    assert.equal(good.code, 0, good.out);
+    assert.match(good.out, /Sales \(61700000000\)/);
+    assert.ok(!good.shown.includes('s3') && !good.out.includes('s3'));
+  }
+  assert.equal((await justcall('users-list', '--account', 'third')).code, 0);
+
+  mock.key = 'changed';
+  assert.equal((await setup(['k3\r', 'wrong\r'])).code, 1);
+  assert.match((await setup(['k3\r', '\r'])).out, /Both the key and the secret are needed/);
+  assert.match((await setup(['', ''], false)).out, /yourself in a terminal/);
+  assert.match((await justcall('setup', 'environment')).err, /short name/);
+});
+
+test('help names every command, and the fields of one', async () => {
+  const { out } = await justcall('help');
+  for (const name of Object.keys(ENDPOINTS)) assert.ok(out.includes(`  ${name} `), name);
+  assert.match((await justcall('help', 'texts-new')).out, /body\*  string(.|\n)*restrict_once  string, one of: Yes, No/);
+  assert.match((await justcall('nonsense')).err, /Unknown command/);
+});
