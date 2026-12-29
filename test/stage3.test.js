@@ -112,6 +112,18 @@ test('campaign-load never loads a do-not-call person, under any of their numbers
   assert.equal(mock.requests.findLast((r) => r.route === '/contacts/blacklist').query.get('across_team'), 'true');
 });
 
+test('a do-not-call entry holds however either number is written', async () => {
+  const dnd = { ...NO, dnd: true };
+  for (const [stored, lead] of [['61412345678', '+61 0412 345 678'], ['0412 345 678', '+61412345678'], ['4155550123', '+14155550123'], ['+610412345678', '+61412345678'], ['+44 (0)7911 123456', '+447911123456']]) {
+    dialer({ blocked: [{ contact_number: stored, status: dnd }] });
+    assert.deepEqual(outcome((await load(leads(lead))).rows), [['skipped', 'restricted in JustCall (dnd)']], `${stored} ${lead}`);
+    dialer({ saved: [{ id: 1, phone_number: stored, status: 'DNCA' }] });
+    assert.deepEqual(outcome((await load(leads(lead))).rows), [['skipped', 'on the Sales Dialer do-not-call list']], `${stored} ${lead}`);
+  }
+  dialer({ blocked: [{ contact_number: '12345', status: dnd }] });
+  assert.match((await load(leads('+61412345678'))).err, /warning: 1 do-not-call entries have fewer than 8 digits/);
+});
+
 test('campaign-load imports nobody when a check cannot be made', async () => {
   for (const route of ['/sales_dialer/campaigns/7', '/sales_dialer/campaigns/contacts', '/sales_dialer/contacts', '/contacts/blacklist']) {
     for (const answer of [{ status: 403, json: {} }, { json: { status: 'Something went wrong', data: [] } }]) {
