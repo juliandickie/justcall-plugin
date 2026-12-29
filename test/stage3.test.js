@@ -25,7 +25,7 @@ function activity(texts = []) {
 }
 
 test('report puts calls and texts side by side, and leaves nobody out', async () => {
-  activity([sms(1, 'Outgoing', { justcall_number: '+61 700 000 001' }), sms(2, 'Incoming'), sms(3, 'Outbound'), sms(4, 'Incoming', { agent_id: 3, agent_name: 'Lee' }), sms(6, 'Outgoing', { agent_id: 0, agent_name: '' }), sms(5, 'Incoming', { agent_id: null, agent_name: '', justcall_number: '61700000002' })]);
+  activity([sms(1, 'Outgoing', { justcall_number: '+61 700 000 001' }), sms(2, 'Incoming'), sms(3, 'Outbound'), sms(4, 'Incoming', { agent_id: 3, agent_name: 'Lee' }), sms(6, 'Outgoing', { agent_id: '0', agent_name: '' }), sms(5, 'Incoming', { agent_id: null, agent_name: '', justcall_number: '61700000002' })]);
   const month = ['report', '--from', '2026-12-01', '--to', '2026-12-28'];
   const agents = await justcall(...month);
   assert.equal(agents.code, 0, agents.err);
@@ -42,10 +42,10 @@ test('report puts calls and texts side by side, and leaves nobody out', async ()
 });
 
 test('a line or agent with no name never touches the account row', async () => {
-  activity([sms(1, 'Outgoing', { justcall_number: 'MyBrand' }), sms(2, 'Outgoing', { justcall_number: '' })]);
+  activity([sms(1, 'Outgoing', { justcall_number: 'account' }), sms(3, 'Outgoing', { justcall_number: 'unassigned' }), sms(2, 'Outgoing', { justcall_number: '' })]);
   mock.on['GET /calls/analytics/number'] = { json: { data: { records: [{ justcall_number: '', summary: { total_calls: 3 } }] } } };
   const rows = table((await justcall('report', '--from', '2026-12-01', '--to', '2026-12-28', '--by', 'number')).out);
-  assert.deepEqual(rows.map((r) => [r.who, r.total_calls, r.texts_sent]), [['whole account', '9', '2'], ['unassigned', '3', '1'], ['MyBrand', '', '1']]);
+  assert.deepEqual(rows.map((r) => [r.who, r.total_calls, r.texts_sent]), [['whole account', '9', '3'], ['unassigned', '3', '1'], ['account', '', '1'], ['unassigned', '', '1']]);
 });
 
 test('report leaves texts blank, not zero, when JustCall no longer has them', async () => {
@@ -135,7 +135,7 @@ test('a do-not-call entry holds however either number is written', async () => {
 test('one phone is loaded once, however it is written', async () => {
   dialer({ saved: [{ id: 1, phone_number: '0412 345 678', status: 'Active' }] });
   assert.match((await load(leads('+61412345678'))).rows[0].note, /update saved details/);
-  mock.on['GET /sales_dialer/contacts/bulk_import/status/B'] = { json: { import_status: 'COMPLETED', results: [{ index: 0, status: 'Created' }] } };
+  mock.on['GET /sales_dialer/contacts/bulk_import/status/B'] = { json: { import_status: 'COMPLETED', results: [{ index: '0', status: 'Created' }] } };
   assert.equal((await load(leads('+61412345678'), '--yes')).code, 0);
   mock.requests.length = 0;
   dialer({ members: [{ id: 1, phone_number: '0412 345 678' }] });
@@ -229,8 +229,8 @@ test('campaign-load stops when it cannot tell what happened, and never says "fai
   assert.equal(slept.length, 121); // one before the refusal above, then 10 minutes
   await ends(accepted, { json: { batch_id: 'B', import_status: 'Completed' } }, 'unknown', /says nothing about this lead/);
   await ends(accepted, { json: { batch_id: 'B', import_status: 'Completed', results: [null] } }, 'unknown', /Batch B was sent, but its result could not be read/);
-  for (const odd of ['', 'Skipped']) await ends(accepted, { json: { batch_id: 'B', import_status: 'Completed', results: Array.from({ length: 250 }, (_, index) => ({ index, status: odd })) } }, 'unknown', /says nothing about this lead \(batch B\)/);
-  await ends({ json: { status: 'error', status_code: 500 } }, null, 'unknown', /answered error/);
+  for (const odd of ['', 'Skipped']) await ends(accepted, { json: { batch_id: 'B', import_status: 'Completed', results: Array.from({ length: 250 }, (_, index) => ({ index, status: odd, message: '' })) } }, 'unknown', /says nothing about this lead \(batch B\)/);
+  await ends({ json: { status: 'error', status_code: 500 } }, null, 'unknown', /answered error(.|\n)*may or may not have happened/);
   await ends({ json: { import_status: 'Pending' } }, null, 'unknown', /no batch id/);
   await ends({ status: 400, json: { message: 'bad campaign' } }, null, 'failed', /bad campaign/);
 });
