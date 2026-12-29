@@ -211,6 +211,26 @@ test('a failure inside a 200 answer is a failure', async () => {
   assert.equal((await justcall('sales-dialer-campaign-get', '1')).code, 0);
 });
 
+test('a sent text is a success in the words of the live API, and any other sentence is not', async () => {
+  const text = ['texts-new', '--yes', '--data', '{"body":"Hi","contact_number":"+61400000000","justcall_number":"+61700000000"}'];
+  mock.on['POST /texts/new'] = { json: { status: 'SMS sent successfully', data: [{ id: 5, delivery_status: '' }] } };
+  const sent = await justcall(...text);
+  assert.equal(sent.code, 0, sent.err);
+  assert.equal(sent.json().data[0].id, 5);
+  for (const status of ['SMS cannot be sent successfully', '0 of 1 SMS sent successfully', 'No SMS sent successfully', 'SMS already sent successfully', 'SMS sent successfully: false', 'Insufficient credit']) {
+    mock.on['POST /texts/new'] = { json: { status, data: [] } };
+    const unclear = await justcall(...text);
+    assert.equal(unclear.code, 1, status);
+    assert.match(unclear.err, /may or may not have happened/, status);
+  }
+  for (const delivery_status of ['failed', 'undelivered']) {
+    mock.on['POST /texts/new'] = { json: { status: 'SMS sent successfully', data: [{ id: 5, delivery_status }] } };
+    const lost = await justcall(...text);
+    assert.equal(lost.code, 1, delivery_status);
+    assert.match(lost.err, /JustCall did not do all of this/);
+  }
+});
+
 test('a bulk change that leaves people out says so', async () => {
   const add = ['bulk-add-contacts-to-blacklist', '--yes', '--data', '{"add_to":["dnd"],"contact_numbers":["61400000000"]}'];
   mock.on['POST /contacts/bulk-add/blacklist'] = { json: { status: 'success', data: { failed: { numbers: ['61400000000'], agent_ids: [1] }, skipped: { numbers: [] } } } };

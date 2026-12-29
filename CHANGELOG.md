@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- A sent text is now reported as sent. JustCall answers "SMS sent successfully", and 0.1.0 warned that the text "may or may not have happened". If you saw that warning, look in JustCall before you send again.
+- A text that JustCall marks as failed or undelivered at once now gives a warning.
+- The skill says how to check that a text arrived.
+
 ## 0.1.0
 
 First version.
