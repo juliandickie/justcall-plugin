@@ -107,6 +107,7 @@ There are two separate lists. When someone asks for no more calls, offer to add 
 
 - **Read `current` in the preview.** `saved_as` is who the number belongs to, and `restricted` is what they asked not to get. Show the user both, with the name of the line. If it is a different person, stop. If `saved_as` is empty, the number is not saved in that form, so confirm the person and the number with the user. If `restricted` has `dnm` for a message, or `dnd` for a call, do not send.
 - **Text:** `texts-new` with `justcall_number`, `contact_number` and `body` (1,600 characters). Set `"restrict_once": "Yes"` unless the user wants to repeat a message, because it blocks a duplicate for 24 hours.
+- **Check that it arrived:** `delivery_status` is blank at first. About half a minute later, `texts-get <id>` shows `delivered`, or why not. The `id` is in the answer to the send.
 - **WhatsApp:** `whatsapp-message-send`, also with `"restrict_once": "Yes"`. Without a `template_id`, the person must have written in the last 24 hours.
 - **AI voice agent:** `initiate-outbound-call` phones a real person. `has_consent` is a legal statement that they agreed in writing, so never set it on your own. The preview does not check `DNCA`, so look for the number in that list too, and compare the last 8 digits.
 - **Text groups:** `texts-groups-create` sends its `body` to every member as soon as the group exists. Its preview, and the one of `texts-groups-messages-send`, lists `restricted_members`. Do not send while a member has `dnm`.
