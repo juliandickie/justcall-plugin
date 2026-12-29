@@ -2,7 +2,7 @@
 
 A Claude Code plugin for the JustCall API v2.1. It is a zero-dependency Node command (`scripts/justcall`), and a skill is still to come. This repo is meant to be public, so never commit an account name, a customer, a recording or a credential.
 
-**Status:** in development, stage 2 of 5. If you have the local `docs/` folder, start at the newest file in `docs/records/`, then read `docs/spec.md`.
+**Status:** in development, stage 3 of 5. If you have the local `docs/` folder, start at the newest file in `docs/records/`, then read `docs/spec.md`.
 
 ## Layout
 
