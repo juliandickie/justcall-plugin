@@ -148,7 +148,7 @@ test('the range follows the local clock, and a reply after it still counts', asy
   assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00')] }, '--to', '2026-12-20 08:00:00')).length, 0);
   assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00'), missed('2026-12-21 09:00:00')] }, '--to', '2026-12-20')).length, 1);
   assert.equal((await waiting({ calls: [missed('2026-12-09 23:59:59')] })).length, 0);
-  assert.equal((await waiting({ calls: [missed('2026-12-10 00:00:00')] })).length, 1);
+  assert.equal((await waiting({ calls: [missed('2026-12-10 00:00:00')] }))[0].last_time, '2026-12-10 00:00:00'); // midnight is 00, not 24
   // A reply is placed by its real time, also when that has no leading zero.
   const reply = Object.assign(call('2026-12-20 18:00:00', 'Outgoing', 'Answered'), { call_time: '8:00:00' });
   assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00'), reply] })).length, 0);
@@ -221,20 +221,20 @@ test('--justcall_number keeps anyone who tried that line, and still sees replies
 
 test('needs-reply refuses a range that it cannot answer', async () => {
   const refused = async (pattern, ...argv) => assert.match((await justcall('needs-reply', ...argv)).err, pattern);
-  await refused(/3 months, so --from cannot be before 2026-09-29/, '--from', '2026-09-28');
+  await refused(/3 months, so --from cannot be before 2026-09-30/, '--from', '2026-09-29'); // the day before it could come back short
   await refused(/--from needs a date/);
   for (const date of ['28/12/2026', '2026-02-30', '2026-12-28T10:00', 'last week', '2026-12-28 24:00:00']) await refused(/--from needs a date/, '--from', date);
   await refused(/--from is after --to/, '--from', '2026-12-20', '--to', '2026-12-19');
   await refused(/--justcall_number is empty/, '--from', '2026-12-20', '--justcall_number', '');
   assert.deepEqual(mock.requests, []);
-  assert.equal((await justcall('needs-reply', '--from', '2026-09-29')).code, 0);
-  assert.equal(mock.requests.find((r) => r.route === '/calls').query.get('from_datetime'), '2026-09-29'); // a day earlier would be refused
+  assert.equal((await justcall('needs-reply', '--from', '2026-09-30')).code, 0);
+  assert.equal(mock.requests.find((r) => r.route === '/calls').query.get('from_datetime'), '2026-09-29');
   const users = mock.on['GET /users'];
   mock.on['GET /users'] = list([{ id: 1, role: 'Admin', timezone: 'America/New_York' }]);
   await refused(/no time zone for the account owner/, '--from', '2026-12-20');
   mock.on['GET /users'] = users;
   io.now = Date.parse('2026-12-31T00:00:00Z');
-  assert.equal((await justcall('needs-reply', '--from', '2026-09-30')).code, 0);
+  assert.equal((await justcall('needs-reply', '--from', '2026-10-01')).code, 0);
 });
 
 test('a value that a spreadsheet would run is made harmless, and numbers are left alone', () => {

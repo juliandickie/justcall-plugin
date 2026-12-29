@@ -122,7 +122,7 @@ test('campaign-load never loads a do-not-call person, under any of their numbers
 
 test('a do-not-call entry holds however either number is written', async () => {
   const dnd = { ...NO, dnd: true };
-  for (const [stored, lead] of [['61412345678', '+61 0412 345 678'], ['0412 345 678', '+61412345678'], ['4155550123', '+14155550123'], ['0412345678', '+61 0412 345 678'], ['+610412345678', '+61412345678'], ['+44 (0)7911 123456', '+447911123456']]) {
+  for (const [stored, lead] of [['61412345678', '+61 0412 345 678'], ['0412 345 678', '+61412345678'], ['4155550123', '+14155550123'], ['0412345678', '+61 0412 345 678'], ['06 123456', '+39 06 123456'], ['+610412345678', '+61412345678'], ['+44 (0)7911 123456', '+447911123456']]) {
     dialer({ blocked: [{ contact_number: stored, status: dnd }] });
     assert.deepEqual(outcome((await load(leads(lead))).rows), [['skipped', 'restricted in JustCall (dnd)']], `${stored} ${lead}`);
     dialer({ saved: [{ id: 1, phone_number: stored, status: 'DNCA' }] });
