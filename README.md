@@ -51,7 +51,7 @@ The command tests the key and shows your phone lines, so that you can see it is 
 - **Nobody falls off the waiting list by accident.** An automatic text, a failed message or an unanswered callback does not count as a reply. The person stays on the list, with the reason.
 - **The ready-made jobs read every page.** If JustCall counts more records than it sends, they stop and say so. JustCall gives no count for contacts, so a gap there cannot be seen.
 - **Lost answers are not repeated.** If the connection drops during a change, the command says that the result is unknown instead of trying again.
-- **A blank or short phone number is refused** when you message, change or delete a contact. JustCall deletes every contact that contains the number, so a blank one could reach them all.
+- **A blank or short phone number is refused** in every command that sends, changes or deletes. JustCall says that it deletes every contact that contains the number, so a blank one could reach them all.
 
 It cannot know who agreed to be called or texted. That part, and the law in each country, stays with you.
 

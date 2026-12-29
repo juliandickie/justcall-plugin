@@ -15,20 +15,15 @@ afterEach(() => stop());
 const people = (n, from = 1) => Array.from({ length: n }, (_, i) => ({ id: from + i }));
 
 // The smallest value that each field accepts, from the definitions themselves.
-const sample = (field) => {
+const sample = (field, name) => {
   if (field.enum) return field.enum[0];
-  if (field.type === 'array') return [sample(field.items)];
-  if (field.type === 'object') return Object.fromEntries(Object.entries(field.fields ?? {}).filter(([, f]) => f.required).map(([n, f]) => [n, sample(f)]));
-  return { string: 'x', number: 7, boolean: true }[field.type];
+  if (field.type === 'array') return [sample(field.items, name)];
+  if (field.type === 'object') return Object.fromEntries(Object.entries(field.fields ?? {}).filter(([, f]) => f.required).map(([n, f]) => [n, sample(f, n)]));
+  return { string: /number/.test(name) ? '61400000000' : 'x', number: 7, boolean: true }[field.type];
 };
 
 // Commands that need one thing out of several, which the field list cannot say.
-const TO = { data: { contact_number: '61400000000' } };
 const ALSO = {
-  'texts-new': TO,
-  'whatsapp-message-send': TO,
-  'rcs-message-send': TO,
-  'initiate-outbound-call': TO,
   'delete-contact': { flags: ['--id', '5'] },
   'sales-dialer-remove-contact-from-campaign': { flags: ['--contact_id', '5'] },
   'update-contact': { data: { id: 5 } },
@@ -43,7 +38,7 @@ test('every endpoint sends its own method, route, filters and body, and no write
   for (const [name, { method, route, query = {}, body }] of Object.entries(ENDPOINTS)) {
     if (name === 'call-recording-download') continue;
     const ids = [...route.matchAll(/\{/g)].map((_, i) => `9${i}`);
-    const filters = Object.entries(query).filter(([, f]) => f.required).flatMap(([q, f]) => [`--${q}`, String([sample(f)].flat()[0])]);
+    const filters = Object.entries(query).filter(([, f]) => f.required).flatMap(([q, f]) => [`--${q}`, String([sample(f, q)].flat()[0])]);
     const data = body && { ...sample({ type: 'object', fields: body }), ...ALSO[name]?.data };
     const args = [name, ...ids, ...filters, ...(ALSO[name]?.flags ?? []), ...(data ? ['--data', JSON.stringify(data)] : [])];
     mock.on = { 'GET /contacts': list([]), 'GET /contacts/blacklist': list([]), 'GET /texts/groups/90': { json: { members: [] } }, 'GET /sales_dialer/contacts': list([]) };
@@ -231,7 +226,7 @@ test('a bulk change that leaves people out says so', async () => {
   mock.on['POST /sales_dialer/contacts/bulk-delete'] = { json: { status: 'success', data: { deleted: [], skipped: ['1', '2'], skipped_ids: [3] } } };
   assert.match((await justcall('sd-bulk-delete-contacts', '--yes', '--data', '{"contact_ids":[3]}')).err, /\(3 /);
   mock.on['POST /sales_dialer/contacts/bulk_import'] = { json: { batch_id: 'B', import_status: 'Pending', import_summary: { rejected: 2 } } };
-  const load = ['bulk-import-contacts', '--yes', '--data', '{"contacts":[{"phone_number":"1"}]}'];
+  const load = ['bulk-import-contacts', '--yes', '--data', '{"contacts":[{"phone_number":"61400000000"}]}'];
   assert.match((await justcall(...load)).err, /\(2 /);
   mock.on['POST /sales_dialer/contacts/bulk_import'] = { json: { batch_id: 'B', import_status: 'Failed', import_summary: { received: 250, rejected: 2 } } };
   assert.match((await justcall(...load)).err, /\(250 /);
@@ -313,17 +308,41 @@ test('a wrong field or value is refused before anything is sent', async () => {
 });
 
 test('a preview shows who a message or call would reach', async () => {
-  mock.on['GET /contacts'] = list([{ id: 1, name: 'Sam Lee' }, { id: 2, first_name: 'Sam', last_name: 'Lee' }]); // one copy for each agent
+  mock.on['GET /contacts'] = list([{ id: 1, name: 'Sam Lee' }, { id: 2, first_name: 'Sam', last_name: 'Lee' }, { id: 3, name: '' }]); // one copy for each agent
   mock.on['GET /contacts/blacklist'] = list([{ contact_number: '0400 000 000', status: { blacklist: false, dnd: false, dnm: true } }]);
   for (const name of ['texts-new', 'whatsapp-message-send', 'rcs-message-send', 'initiate-outbound-call']) {
     const data = { ...sample({ type: 'object', fields: ENDPOINTS[name].body }), contact_number: '+61 400 000 000' };
-    assert.deepEqual((await justcall(name, '--data', JSON.stringify(data))).json().current, { saved_as: ['Sam Lee'], restricted: ['dnm'] }, name);
+    assert.deepEqual((await justcall(name, '--data', JSON.stringify(data))).json().current, { saved_as: ['Sam Lee', '(no name)'], restricted: ['dnm'] }, name);
     assert.equal(mock.requests.find((r) => r.route === '/contacts').query.get('across_team'), 'true');
     assert.equal(mock.requests.find((r) => r.route === '/contacts').query.get('contact_number'), '61400000000');
     mock.requests.length = 0;
     assert.match((await justcall(name, '--data', JSON.stringify({ ...data, contact_number: ' ' }), '--yes')).err, /at least 5 digits/, name);
     assert.deepEqual(mock.requests, []);
   }
+});
+
+test('a blank or short number is refused wherever a change can carry one', async () => {
+  for (const number of ['', '123']) {
+    for (const args of [
+      ['sd-bulk-delete-contacts', '--data', JSON.stringify({ contact_numbers: ['61400000000', number] })],
+      ['sd-bulk-add-dnca', '--data', JSON.stringify({ contact_numbers: [number] })],
+      ['bulk-add-contacts-to-blacklist', '--data', JSON.stringify({ add_to: ['dnd'], contact_numbers: [number] })],
+      ['sales-dialer-remove-contact-from-campaign', '--campaign_id', '1', '--phone_number', number],
+      ['texts-groups-create', '--data', JSON.stringify({ body: 'Hi', group_name: 'G', justcall_number: '61700000000', members: [{ type: 'contact', phone_number: number }] })],
+      ['bulk-import-contacts', '--data', JSON.stringify({ contacts: [{ phone_number: number }] })],
+    ]) for (const yes of [[], ['--yes']]) assert.match((await justcall(...args, ...yes)).err, /at least 5 digits|phone_number is empty/, args.join(' '));
+  }
+  assert.deepEqual(mock.requests, []);
+  mock.on['GET /sales_dialer/contacts'] = list([]);
+  assert.equal((await justcall('sd-list-contact', '--phone_number', '123')).code, 0); // a search may be short
+});
+
+test('a change by a number that nobody has warns that it can still reach others', async () => {
+  mock.on['GET /contacts'] = list([]);
+  assert.match((await justcall('delete-contact', '--contact_number', '412345')).err, /no contact has exactly this number/);
+  mock.on['GET /contacts'] = list(people(1));
+  assert.doesNotMatch((await justcall('delete-contact', '--contact_number', '+61 400 000 000')).err, /no contact has/);
+  assert.equal(mock.requests.at(-1).query.get('contact_number'), '61400000000');
 });
 
 test('a preview of a group message names the members who asked for no messages', async () => {
@@ -365,8 +384,6 @@ test('a preview shows what would be lost', async () => {
   assert.deepEqual(await gone({ contact_numbers: ['61400000000'] }), [1, 2]);
   assert.deepEqual(await gone({ contact_ids: [3] }), [3]);
   assert.deepEqual(await gone({ contact_ids: ['03'], contact_numbers: [] }), [3]);
-  mock.on['GET /sales_dialer/contacts'] = list([{ id: 1, phone_number: '' }]);
-  assert.deepEqual(await gone({ contact_numbers: ['61400000000', ''] }), []);
 
   mock.on['GET /sales_dialer/campaigns/contacts'] = list(people(150));
   assert.deepEqual((await justcall('sales-dialer-remove-contact-from-campaign', '--campaign_id', '1', '--remove_all', 'true')).json().current, { contacts_that_would_go: 150 });
