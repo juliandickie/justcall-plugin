@@ -80,6 +80,8 @@ test('something that did not reach the person keeps them, and says what it was',
   await kept('automatic or failed reply only', { texts: [text(later, 'Outgoing', 'Sorry we missed you', { medium: 'Zapier Automation' })] });
   await kept('automatic or failed reply only', { texts: [text(later, 'Outgoing', 'Hi', { delivery_status: 'undelivered' })] });
   await kept('automatic or failed reply only', { messages: [whatsapp(later, 'outgoing', {}, { delivery_status: 'failed' })] });
+  for (const delivery_status of ['Not Delivered', 'scheduled']) await kept('automatic or failed reply only', { texts: [text(later, 'Outgoing', 'Hi', { delivery_status })] });
+  await kept('template message only', { messages: [whatsapp(later, 'outgoing', { is_template: undefined })] });
   for (const type of ['Failed', 'Blocked', 'Busy', 'Abandoned before ringing']) await kept('automatic or failed reply only', { calls: [call(later, 'Outgoing', type)] });
   await kept('template message only', { messages: [whatsapp(later, 'outgoing', { is_template: 'Yes' })] });
   await kept('called back, no answer', { calls: [call(later, 'Outgoing', 'Unanswered')] });
@@ -110,18 +112,27 @@ test('STOP alone is an opt-out, and STOP next to a real request is not', async (
   for (const time of ['2026-12-28 08:00:00', '2026-12-28 10:00:00']) {
     assert.deepEqual(await statuses({ texts: [stopText], calls: [call(time, 'Incoming', 'Voicemail', {}, { voicemail_transcription: 'Call me' })] }), ['no reply']);
   }
-  assert.deepEqual(await statuses({ calls: [call('2026-12-28 09:00:00', 'Incoming', 'Voicemail', {}, { voicemail_transcription: 'Stop.' })] }), ['no reply']);
+  for (const type of ['Voicemail', 'Missed']) assert.deepEqual(await statuses({ calls: [call('2026-12-28 09:00:00', 'Incoming', type, {}, { voicemail_transcription: 'Stop.' })] }), ['no reply']);
+  assert.deepEqual(await statuses({ texts: [text('2026-12-28 09:00:00', 'Incoming', 'Позвоните мне, stop')] }), ['no reply']);
   assert.deepEqual(await statuses({ texts: [text('2026-12-28 09:00:00', 'Incoming', 'Can you stop by on Monday?')] }), ['no reply']);
+});
+
+test('in the same second, the person spoke last', async () => {
+  const time = '2026-12-28 09:00:00';
+  assert.deepEqual(await statuses({ texts: [text(time, 'Incoming', 'And in blue?'), text(time, 'Outgoing', 'Yes, in stock')] }), ['no reply']);
+  assert.deepEqual(await statuses({ calls: [missed(time)], messages: [whatsapp(time, 'outgoing')] }), ['no reply']);
 });
 
 test('callers who hide their number stay separate', async () => {
   const hidden = { contact_number: 'Anonymous', contact_name: '' };
   const rows = await waiting({ calls: [missed('2026-12-28 09:00:00', hidden), missed('2026-12-28 09:30:00', { ...hidden, contact_number: '' }), call('2026-12-28 10:00:00', 'Incoming', 'Answered', hidden)] });
   assert.deepEqual(rows.map((r) => r.contact_number), ['number withheld', 'number withheld']);
+  const anonymous = { contact_number: '+266696687' }; // ANONYMOUS on a keypad
+  assert.equal((await waiting({ calls: [missed('2026-12-28 09:00:00', anonymous), missed('2026-12-28 09:10:00', anonymous), call('2026-12-28 10:00:00', 'Incoming', 'Answered', anonymous)] })).length, 2);
 });
 
 test('every incoming call that nobody took is waiting, whatever JustCall calls it', async () => {
-  for (const type of ['Missed', 'missed', 'Busy', 'Unanswered', 'Failed', 'Abandoned before ringing', 'Something new', '']) assert.equal((await waiting({ calls: [call('2026-12-28 09:00:00', 'Incoming', type)] })).length, 1, type);
+  for (const type of ['Missed', 'missed', 'Busy', 'Unanswered', 'Failed', 'Abandoned before ringing', 'Something new', '', null]) assert.equal((await waiting({ calls: [call('2026-12-28 09:00:00', 'Incoming', type)] })).length, 1, type);
   for (const type of ['Blocked', 'In Progress', 'Restricted']) assert.equal((await waiting({ calls: [call('2026-12-28 09:00:00', 'Incoming', type)] })).length, 0, type);
 });
 
@@ -133,6 +144,9 @@ test('the range follows the local clock, and a reply after it still counts', asy
   assert.equal((await waiting({ calls: [missed('2026-12-21 00:00:00')] }, '--to', '2026-12-20')).length, 0);
   assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00'), call('2026-12-24 09:00:00', 'Outgoing', 'Answered')] }, '--to', '2026-12-20')).length, 0);
   assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00')] }, '--to', '2026-12-20 08:00:00')).length, 0);
+  assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00'), missed('2026-12-21 09:00:00')] }, '--to', '2026-12-20')).length, 1);
+  // JustCall applied --from already, perhaps on the clock of an agent in another country.
+  assert.equal((await waiting({ calls: [missed('2026-12-09 15:00:00')] })).length, 1);
   // A reply is placed by its real time, also when that has no leading zero.
   const reply = Object.assign(call('2026-12-20 18:00:00', 'Outgoing', 'Answered'), { call_time: '8:00:00' });
   assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00'), reply] })).length, 0);
@@ -156,7 +170,7 @@ test('an account without WhatsApp is told so, and any other failure stops the li
   const without = await fail('/whatsapp/messages', { status: 403, json: { message: 'not enabled' } });
   assert.equal(without.code, 0);
   assert.match(without.err, /WhatsApp was not checked.*not enabled/);
-  for (const [route, answer] of [['/whatsapp/messages', { status: 400, json: {} }], ['/contacts/blacklist', { status: 403, json: {} }], ['/texts', { json: { status: 'success' } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_date: '' })] } }]]) {
+  for (const [route, answer] of [['/whatsapp/messages', { status: 400, json: {} }], ['/contacts/blacklist', { status: 403, json: {} }], ['/texts', { json: { status: 'success' } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_date: '' })] } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_user_date: null })] } }]]) {
     const failed = await fail(route, answer);
     assert.equal(failed.code, 1, route);
     assert.equal(failed.out, '', route);
@@ -177,8 +191,10 @@ test('a restriction shows on any of the numbers of a person', async () => {
   assert.equal(await flags(contact(ANNA, { blacklist: '0', dnd: 'false', dnm: 1 })), 'dnm');
   assert.equal(await flags(contact(ANNA, off), contact('61400000009', { ...off, dnd: true })), '');
   assert.equal(mock.requests.findLast((r) => r.route === '/contacts/blacklist').query.get('across_team'), 'true');
-  mock.on['GET /contacts/blacklist'] = list([contact(ANNA, null)]);
-  assert.match((await justcall('needs-reply', '--from', '2026-12-10')).err, /does not say what it is restricted from/);
+  for (const status of [null, {}, { do_not_call: true }]) {
+    mock.on['GET /contacts/blacklist'] = list([contact(ANNA, status)]);
+    assert.match((await justcall('needs-reply', '--from', '2026-12-10')).err, /does not say what it is restricted from/);
+  }
 });
 
 test('--justcall_number keeps anyone who tried that line, and still sees replies from the others', async () => {
@@ -200,6 +216,8 @@ test('needs-reply refuses a range that it cannot answer', async () => {
   await refused(/--justcall_number is empty/, '--from', '2026-12-20', '--justcall_number', '');
   assert.deepEqual(mock.requests, []);
   assert.equal((await justcall('needs-reply', '--from', '2026-09-29')).code, 0);
+  io.now = Date.parse('2026-12-31T00:00:00Z');
+  assert.equal((await justcall('needs-reply', '--from', '2026-09-30')).code, 0);
 });
 
 test('a value that a spreadsheet would run is made harmless, and numbers are left alone', () => {
@@ -245,6 +263,10 @@ test('call-pack says what does not exist, and fails only when something went wro
   oneCall();
   mock.on['GET /calls_ai/5'] = { json: { data: { call_summary: 'x', call_transcription: [] } } };
   assert.match((await pack()).missing[0], /transcript/);
+  mock.on['GET /calls_ai/5'] = { json: { data: { call_transcription: { text: 'Hello' } } } };
+  assert.match((await pack()).errors[0], /shape that this command does not know/);
+  mock.on['GET /calls_ai/5'] = { status: 403, json: { message: 'not in your plan' } };
+  assert.match((await pack()).missing[0], /not in your plan/);
   mock.on['GET /calls_ai/5'] = { status: 400, json: { message: 'broken' } };
   const partial = await pack();
   assert.equal(partial.code, 1);
