@@ -41,6 +41,13 @@ test('report puts calls and texts side by side, and leaves nobody out', async ()
   assert.deepEqual(numbers.map((r) => [r.who, r.total_calls, r.texts_received]), [['whole account', '9', '3'], ['+61700000001', '9', '2'], ['61700000002', '', '1']]);
 });
 
+test('a line or agent with no name never touches the account row', async () => {
+  activity([sms(1, 'Outgoing', { justcall_number: 'MyBrand' }), sms(2, 'Outgoing', { justcall_number: '' })]);
+  mock.on['GET /calls/analytics/number'] = { json: { data: { records: [{ justcall_number: '', summary: { total_calls: 3 } }] } } };
+  const rows = table((await justcall('report', '--from', '2026-12-01', '--to', '2026-12-28', '--by', 'number')).out);
+  assert.deepEqual(rows.map((r) => [r.who, r.total_calls, r.texts_sent]), [['whole account', '9', '2'], ['unassigned', '3', '1'], ['MyBrand', '', '1']]);
+});
+
 test('report leaves texts blank, not zero, when JustCall no longer has them', async () => {
   activity([sms(1, 'Outgoing')]);
   const old = await justcall('report', '--from', '2026-09-01', '--to', '2026-09-30');
@@ -74,7 +81,8 @@ function dialer({ members = [], saved = [], blocked = [], imports } = {}) {
     'GET /sales_dialer/contacts': list(saved),
     'GET /contacts/blacklist': list(blocked),
     'GET /sales_dialer/contacts/custom-fields': { json: { data: [{ key: 11, label: 'City' }, { key: 12, label: 'Twin' }, { key: 13, label: 'Twin' }] } },
-    'POST /sales_dialer/contacts/bulk_import': imports ?? (({ body }) => ({ json: { batch_id: `B${mock.writes().length}`, import_status: 'Completed', results: body.contacts.map((c, index) => ({ index, status: 'created' })) } })),
+    'POST /sales_dialer/contacts/bulk_import': imports ?? { json: { batch_id: 'B', import_status: 'Completed' } }, // the outcomes come only from the status
+    'GET /sales_dialer/contacts/bulk_import/status/B': () => ({ json: { batch_id: 'B', import_status: 'Completed', results: mock.writes().at(-1).body.contacts.map((c, index) => ({ index, status: 'created' })) } }),
   };
 }
 const load = async (csv, ...flags) => {
@@ -114,14 +122,36 @@ test('campaign-load never loads a do-not-call person, under any of their numbers
 
 test('a do-not-call entry holds however either number is written', async () => {
   const dnd = { ...NO, dnd: true };
-  for (const [stored, lead] of [['61412345678', '+61 0412 345 678'], ['0412 345 678', '+61412345678'], ['4155550123', '+14155550123'], ['+610412345678', '+61412345678'], ['+44 (0)7911 123456', '+447911123456']]) {
+  for (const [stored, lead] of [['61412345678', '+61 0412 345 678'], ['0412 345 678', '+61412345678'], ['4155550123', '+14155550123'], ['0412345678', '+61 0412 345 678'], ['+610412345678', '+61412345678'], ['+44 (0)7911 123456', '+447911123456']]) {
     dialer({ blocked: [{ contact_number: stored, status: dnd }] });
     assert.deepEqual(outcome((await load(leads(lead))).rows), [['skipped', 'restricted in JustCall (dnd)']], `${stored} ${lead}`);
     dialer({ saved: [{ id: 1, phone_number: stored, status: 'DNCA' }] });
     assert.deepEqual(outcome((await load(leads(lead))).rows), [['skipped', 'on the Sales Dialer do-not-call list']], `${stored} ${lead}`);
   }
-  dialer({ blocked: [{ contact_number: '12345', status: dnd }] });
+  dialer({ blocked: [{ contact_number: '03 123 456', status: dnd }] }); // 7 digits without the 0
   assert.match((await load(leads('+61412345678'))).err, /warning: 1 do-not-call entries have fewer than 8 digits/);
+});
+
+test('one phone is loaded once, however it is written', async () => {
+  dialer({ members: [{ id: 1, phone_number: '0412 345 678' }] });
+  assert.deepEqual(outcome((await load(leads('+61412345678', '+61498765432', '+61 0498 765 432'))).rows), [['skipped', 'already in the campaign'], ['would add', ''], ['skipped', 'repeated in the file']]);
+});
+
+test('the campaign is named before anyone is loaded, and a damaged file never is', async () => {
+  dialer();
+  let named;
+  const answer = mock.on['POST /sales_dialer/contacts/bulk_import'];
+  const seen = [];
+  io.err = (line) => seen.push(line);
+  mock.on['POST /sales_dialer/contacts/bulk_import'] = () => { named = seen.some((line) => /Scanner leads/.test(line)); return answer; };
+  await load(leads('+61400000001'), '--yes');
+  assert.equal(named, true);
+  delete io.err;
+  mock.requests.length = 0;
+  const file = path.join(dir, 'latin.csv');
+  await writeFile(file, Buffer.from('name,phone_number\nRen\xe9e,+61400000001', 'latin1'));
+  assert.match((await justcall('campaign-load', file, '--campaign', '7', '--yes')).err, /not UTF-8/);
+  assert.deepEqual(mock.requests, []);
 });
 
 test('campaign-load imports nobody when a check cannot be made', async () => {
@@ -189,10 +219,12 @@ test('campaign-load stops when it cannot tell what happened, and never says "fai
   };
   const accepted = { json: { batch_id: 'B', import_status: 'Pending' } };
   await ends((_, res) => { res.destroy(); }, null, 'unknown', /may or may not have happened(.|\n)*run the same command again/);
-  await ends(accepted, { status: 400, json: { message: 'no' } }, 'unknown', /batch B/);
+  await ends(accepted, { status: 400, json: { message: 'no' } }, 'unknown', /Batch B was sent, but its result could not be read: HTTP 400/);
   await ends(accepted, accepted, 'unknown', /still importing after 10 minutes \(batch B\)/);
   assert.equal(slept.length, 121); // one before the refusal above, then 10 minutes
   await ends(accepted, { json: { batch_id: 'B', import_status: 'Completed' } }, 'unknown', /says nothing about this lead/);
+  await ends(accepted, { json: { batch_id: 'B', import_status: 'Completed', results: [null] } }, 'unknown', /Batch B was sent, but its result could not be read/);
+  await ends({ json: { status: 'error', status_code: 500 } }, null, 'unknown', /answered error/);
   await ends({ json: { import_status: 'Pending' } }, null, 'unknown', /no batch id/);
   await ends({ status: 400, json: { message: 'bad campaign' } }, null, 'failed', /bad campaign/);
 });

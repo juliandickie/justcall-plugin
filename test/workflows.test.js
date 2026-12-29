@@ -10,7 +10,7 @@ let mock; let dir; let io; let justcall; let stop;
 beforeEach(async () => {
   ({ mock, dir, io, justcall, stop } = await start());
   io.now = Date.parse('2026-12-29T00:00:00Z'); // 10:00 in Brisbane, where these records come from
-  mock.on = { 'GET /calls': list([]), 'GET /texts': list([]), 'GET /whatsapp/messages': list([]), 'GET /contacts/blacklist': list([]) };
+  mock.on = { 'GET /users': list([{ id: 1, role: 'Admin', timezone: 'America/New_York' }, { id: 2, role: 'Owner', timezone: 'Australia/Brisbane' }]), 'GET /calls': list([]), 'GET /texts': list([]), 'GET /whatsapp/messages': list([]), 'GET /contacts/blacklist': list([]) };
 });
 afterEach(() => stop());
 
@@ -65,6 +65,7 @@ test('a real reply takes a person off the list, from any line and any channel', 
   assert.deepEqual(await statuses({ calls: [...calls, call(later, 'Outgoing', 'Answered', support)] }), []);
   assert.deepEqual(await statuses({ calls: [...calls, call(later, 'Incoming', 'Answered')] }), []);
   assert.deepEqual(await statuses({ calls, texts: [text(later, 'Outgoing', 'Hi', support)] }), []);
+  assert.deepEqual(await statuses({ calls, texts: [text(later, 'Outgoing', 'Hi', { medium: '' })] }), ['texted, source not stated']);
   assert.deepEqual(await statuses({ calls, texts: [text(later, 'Outbound', 'Hi', { medium: 'One-To-One via API' })] }), []);
   assert.deepEqual(await statuses({ calls, messages: [whatsapp(later, 'outgoing')] }), []);
   // An answer before the call is not an answer to it.
@@ -137,23 +138,29 @@ test('every incoming call that nobody took is waiting, whatever JustCall calls i
 });
 
 test('the range follows the local clock, and a reply after it still counts', async () => {
-  const early = missed('2026-12-20 08:25:43');
-  Object.assign(early, { call_user_time: '8:25:43' }); // JustCall can leave out the zero
+  // The local fields are on the clock of the agent, here one in another country, so they must not count.
+  const early = Object.assign(missed('2026-12-20 18:25:43'), { call_time: '8:25:43', call_user_date: '2026-12-19', call_user_time: '01:25:43' });
+  assert.equal((await waiting({ calls: [early] }, '--to', '2026-12-20'))[0].last_time, '2026-12-20 18:25:43');
   assert.equal((await waiting({ calls: [early] }, '--to', '2026-12-20')).length, 1);
   assert.equal((await waiting({ calls: [missed('2026-12-20 23:59:59')] }, '--to', '2026-12-20')).length, 1);
   assert.equal((await waiting({ calls: [missed('2026-12-21 00:00:00')] }, '--to', '2026-12-20')).length, 0);
   assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00'), call('2026-12-24 09:00:00', 'Outgoing', 'Answered')] }, '--to', '2026-12-20')).length, 0);
   assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00')] }, '--to', '2026-12-20 08:00:00')).length, 0);
   assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00'), missed('2026-12-21 09:00:00')] }, '--to', '2026-12-20')).length, 1);
-  // JustCall applied --from already, perhaps on the clock of an agent in another country.
-  assert.equal((await waiting({ calls: [missed('2026-12-09 15:00:00')] })).length, 1);
+  assert.equal((await waiting({ calls: [missed('2026-12-09 23:59:59')] })).length, 0);
+  assert.equal((await waiting({ calls: [missed('2026-12-10 00:00:00')] })).length, 1);
   // A reply is placed by its real time, also when that has no leading zero.
   const reply = Object.assign(call('2026-12-20 18:00:00', 'Outgoing', 'Answered'), { call_time: '8:00:00' });
   assert.equal((await waiting({ calls: [missed('2026-12-20 09:00:00'), reply] })).length, 0);
 
   const sent = (route) => mock.requests.findLast((r) => r.route === route && r.query.has('from_datetime')).query;
-  assert.equal(sent('/calls').get('from_datetime'), '2026-12-10 00:00:00');
+  assert.equal(sent('/calls').get('from_datetime'), '2026-12-09');
   for (const route of ['/calls', '/texts', '/whatsapp/messages']) assert.equal(sent(route).has('to_datetime'), false);
+});
+
+test('times are shown on the clock of the account owner, not of this computer', async () => {
+  mock.on['GET /users'] = list([{ id: 2, role: 'Owner', timezone: 'America/New_York' }]);
+  assert.equal((await waiting({ calls: [missed('2026-12-20 10:00:00')] }, '--to', '2026-12-19'))[0].last_time, '2026-12-19 19:00:00');
 });
 
 test('WhatsApp is read a day early and cut at the start', async () => {
@@ -170,10 +177,11 @@ test('an account without WhatsApp is told so, and any other failure stops the li
   const without = await fail('/whatsapp/messages', { status: 403, json: { message: 'not enabled' } });
   assert.equal(without.code, 0);
   assert.match(without.err, /WhatsApp was not checked.*not enabled/);
-  for (const [route, answer] of [['/whatsapp/messages', { status: 400, json: {} }], ['/contacts/blacklist', { status: 403, json: {} }], ['/texts', { json: { status: 'success' } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_date: '' })] } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_user_date: null })] } }], ['/whatsapp/messages', list([whatsapp('2026-12-28 09:00:00', 'incoming', {}, { message_user_date: '' })])]]) {
+  for (const [route, answer] of [['/whatsapp/messages', { status: 400, json: {} }], ['/contacts/blacklist', { status: 403, json: {} }], ['/texts', { json: { status: 'success' } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_date: '' })] } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_time: null })] } }], ['/whatsapp/messages', list([whatsapp('2026-12-28 09:00:00', 'incoming', {}, { message_date: '' })])]]) {
     const failed = await fail(route, answer);
     assert.equal(failed.code, 1, route);
     assert.equal(failed.out, '', route);
+    if (answer.json?.data) assert.match(failed.err, /no readable time/);
     mock.on[`GET ${route}`] = list([]);
   }
   const odd = await fail('/calls', list([call('2026-12-28 09:00:00', 'Sideways', 'Missed')]));
@@ -215,11 +223,16 @@ test('needs-reply refuses a range that it cannot answer', async () => {
   const refused = async (pattern, ...argv) => assert.match((await justcall('needs-reply', ...argv)).err, pattern);
   await refused(/3 months, so --from cannot be before 2026-09-29/, '--from', '2026-09-28');
   await refused(/--from needs a date/);
-  for (const date of ['28/12/2026', '2026-02-30', '2026-12-28T10:00', 'last week']) await refused(/--from needs a date/, '--from', date);
+  for (const date of ['28/12/2026', '2026-02-30', '2026-12-28T10:00', 'last week', '2026-12-28 24:00:00']) await refused(/--from needs a date/, '--from', date);
   await refused(/--from is after --to/, '--from', '2026-12-20', '--to', '2026-12-19');
   await refused(/--justcall_number is empty/, '--from', '2026-12-20', '--justcall_number', '');
   assert.deepEqual(mock.requests, []);
   assert.equal((await justcall('needs-reply', '--from', '2026-09-29')).code, 0);
+  assert.equal(mock.requests.find((r) => r.route === '/calls').query.get('from_datetime'), '2026-09-29'); // a day earlier would be refused
+  const users = mock.on['GET /users'];
+  mock.on['GET /users'] = list([{ id: 1, role: 'Admin', timezone: 'America/New_York' }]);
+  await refused(/no time zone for the account owner/, '--from', '2026-12-20');
+  mock.on['GET /users'] = users;
   io.now = Date.parse('2026-12-31T00:00:00Z');
   assert.equal((await justcall('needs-reply', '--from', '2026-09-30')).code, 0);
 });
