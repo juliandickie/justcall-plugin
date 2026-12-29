@@ -1,8 +1,8 @@
 # justcall-plugin
 
-A Claude Code plugin for the JustCall API v2.1. It is a zero-dependency Node command (`scripts/justcall`), and a skill is still to come. This repo is meant to be public, so never commit an account name, a customer, a recording or a credential.
+A Claude Code plugin for the JustCall API v2.1. It is a zero-dependency Node command (`scripts/justcall`) and one skill. This repo is meant to be public, so never commit an account name, a customer, a recording or a credential.
 
-**Status:** in development, stage 3 of 5. If you have the local `docs/` folder, start at the newest file in `docs/records/`, then read `docs/spec.md`.
+If you have the local, git-ignored `docs/` folder, start at the newest file in `docs/records/`, then read `docs/spec.md`.
 
 ## Layout
 
@@ -18,8 +18,12 @@ A Claude Code plugin for the JustCall API v2.1. It is a zero-dependency Node com
 - **Writes are never repeated,** except after a 429, which JustCall refuses before it does anything.
 - **A list that could be short is an error.** `Client.all` pages by number, and never by `next_page_link`, which can lose the filters.
 - **`needs-reply` keeps a person when in doubt,** and says why in `status`.
+- **Times come from the UTC fields,** shown on the owner's clock. `call_user_time` is on the clock of each agent.
+- **Restrictions match on the last 8 digits** (`tail`), because one phone is stored in several ways. A false match only skips a lead.
 - **No default account.** See `pickAccount`.
+- **No MCP server.** JustCall hosts one, with fewer endpoints and no previews.
+- **The tool lives in `scripts/`, not `bin/`,** because claude.ai refuses plugins that have a `bin/` folder.
 
 ## Work on it
 
-`npm test`, then `claude plugin validate .` once the manifests exist.
+`npm test`, then `claude plugin validate .`. The version is in `.claude-plugin/plugin.json`, with its notes in `CHANGELOG.md`.

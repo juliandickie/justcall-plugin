@@ -1,0 +1,25 @@
+{
+  "name": "justcall-plugin",
+  "owner": {
+    "name": "Julian Dickie",
+    "url": "https://github.com/juliandickie"
+  },
+  "metadata": {
+    "description": "JustCall calls, texts, contacts and campaigns for Claude Code"
+  },
+  "plugins": [
+    {
+      "name": "justcall",
+      "source": "./",
+      "description": "Run your JustCall phone system under your own API key - who is waiting for a reply, call packs with recordings, activity reports, safe campaign loading, and every API endpoint.",
+      "author": {
+        "name": "Julian Dickie"
+      },
+      "homepage": "https://github.com/juliandickie/justcall-plugin",
+      "repository": "https://github.com/juliandickie/justcall-plugin",
+      "license": "MIT",
+      "keywords": ["justcall", "phone", "sms", "whatsapp", "sales-dialer", "call-recording"],
+      "category": "productivity"
+    }
+  ]
+}
