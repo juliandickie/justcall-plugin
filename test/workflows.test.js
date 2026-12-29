@@ -170,7 +170,7 @@ test('an account without WhatsApp is told so, and any other failure stops the li
   const without = await fail('/whatsapp/messages', { status: 403, json: { message: 'not enabled' } });
   assert.equal(without.code, 0);
   assert.match(without.err, /WhatsApp was not checked.*not enabled/);
-  for (const [route, answer] of [['/whatsapp/messages', { status: 400, json: {} }], ['/contacts/blacklist', { status: 403, json: {} }], ['/texts', { json: { status: 'success' } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_date: '' })] } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_user_date: null })] } }]]) {
+  for (const [route, answer] of [['/whatsapp/messages', { status: 400, json: {} }], ['/contacts/blacklist', { status: 403, json: {} }], ['/texts', { json: { status: 'success' } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_date: '' })] } }], ['/calls', { json: { data: [missed('2026-12-28 09:00:00', { call_user_date: null })] } }], ['/whatsapp/messages', list([whatsapp('2026-12-28 09:00:00', 'incoming', {}, { message_user_date: '' })])]]) {
     const failed = await fail(route, answer);
     assert.equal(failed.code, 1, route);
     assert.equal(failed.out, '', route);
