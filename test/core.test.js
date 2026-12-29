@@ -46,7 +46,7 @@ test('every endpoint sends its own method, route, filters and body, and no write
     const filters = Object.entries(query).filter(([, f]) => f.required).flatMap(([q, f]) => [`--${q}`, String([sample(f)].flat()[0])]);
     const data = body && { ...sample({ type: 'object', fields: body }), ...ALSO[name]?.data };
     const args = [name, ...ids, ...filters, ...(ALSO[name]?.flags ?? []), ...(data ? ['--data', JSON.stringify(data)] : [])];
-    mock.on = { 'GET /contacts': list([]), 'GET /contacts/blacklist': list([]), 'GET /sales_dialer/contacts': list([]) };
+    mock.on = { 'GET /contacts': list([]), 'GET /contacts/blacklist': list([]), 'GET /texts/groups/90': { json: { members: [] } }, 'GET /sales_dialer/contacts': list([]) };
 
     if (!isRead(name)) {
       mock.requests.length = 0;
@@ -316,13 +316,28 @@ test('a preview shows who a message or call would reach', async () => {
   mock.on['GET /contacts'] = list([{ id: 1, name: 'Sam Lee' }, { id: 2, first_name: 'Sam', last_name: 'Lee' }]); // one copy for each agent
   mock.on['GET /contacts/blacklist'] = list([{ contact_number: '0400 000 000', status: { blacklist: false, dnd: false, dnm: true } }]);
   for (const name of ['texts-new', 'whatsapp-message-send', 'rcs-message-send', 'initiate-outbound-call']) {
-    const data = { ...sample({ type: 'object', fields: ENDPOINTS[name].body }), contact_number: '+61400000000' };
+    const data = { ...sample({ type: 'object', fields: ENDPOINTS[name].body }), contact_number: '+61 400 000 000' };
     assert.deepEqual((await justcall(name, '--data', JSON.stringify(data))).json().current, { saved_as: ['Sam Lee'], restricted: ['dnm'] }, name);
     assert.equal(mock.requests.find((r) => r.route === '/contacts').query.get('across_team'), 'true');
+    assert.equal(mock.requests.find((r) => r.route === '/contacts').query.get('contact_number'), '61400000000');
     mock.requests.length = 0;
     assert.match((await justcall(name, '--data', JSON.stringify({ ...data, contact_number: ' ' }), '--yes')).err, /at least 5 digits/, name);
     assert.deepEqual(mock.requests, []);
   }
+});
+
+test('a preview of a group message names the members who asked for no messages', async () => {
+  mock.on['GET /contacts/blacklist'] = list([{ contact_number: '0400 000 000', status: { blacklist: false, dnd: false, dnm: true } }]);
+  const members = [{ type: 'contact', phone_number: '+61400000000' }, { type: 'contact', phone_number: '+61400000001' }];
+  const found = [{ phone_number: '+61400000000', restricted: ['dnm'] }];
+  const message = { body: 'Hi', justcall_number: '61700000000' };
+  assert.deepEqual((await justcall('texts-groups-create', '--data', JSON.stringify({ ...message, group_name: 'G', members }))).json().current, { restricted_members: found });
+  for (const json of [{ group_name: 'G', members }, { data: { group_name: 'G', members } }]) {
+    mock.on['GET /texts/groups/12'] = { json };
+    assert.deepEqual((await justcall('texts-groups-messages-send', '12', '--data', JSON.stringify(message))).json().current, { ...json, restricted_members: found });
+  }
+  mock.on['GET /texts/groups/12'] = { json: { group_name: 'G' } };
+  assert.match((await justcall('texts-groups-messages-send', '12', '--data', JSON.stringify(message))).err, /did not say who is in this group/);
 });
 
 test('a preview shows what would be lost', async () => {
@@ -341,6 +356,7 @@ test('a preview shows what would be lost', async () => {
   mock.on['GET /contacts/5'] = { json: { data: { first_name: 'Emily' } } };
   assert.equal((await justcall('delete-contact', '--id', '5')).json().current.data.first_name, 'Emily');
   mock.on['GET /texts/groups/12'] = { json: { group_name: 'Rentals', members: people(3) } };
+  mock.on['GET /contacts/blacklist'] = list([]);
   assert.equal((await justcall('texts-groups-messages-send', '12', '--data', '{"body":"Hi","justcall_number":"61700000000"}')).json().current.members.length, 3);
   assert.equal((await justcall('texts-groups-members-remove', '12', '--data', '{"members":[{"type":"contact","phone_number":"61400000000"}]}')).json().current.group_name, 'Rentals');
 

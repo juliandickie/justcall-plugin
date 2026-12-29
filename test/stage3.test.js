@@ -103,7 +103,7 @@ test('campaign-load never loads a do-not-call person, under any of their numbers
   const csv = leads('+61 400 000 001', '+61400000002', '+61400000003', '+61400000004', '+61-400-000-005', '+61400000006', '+61400000007', '+61400000008', '+61 (4) 0000.0008', '+61400000009');
   const expected = [
     ['skipped', 'already in the campaign'], ['skipped', 'on the Sales Dialer do-not-call list'], ['skipped', 'on the Sales Dialer do-not-call list'], ['skipped', 'on the Sales Dialer do-not-call list'],
-    ['skipped', 'restricted in JustCall (dnd)'], ['skipped', 'restricted in JustCall (blacklist)'], ['would add', ''], ['would add', ''], ['skipped', 'repeated in the file'], ['would add', 'would add and update saved details'],
+    ['skipped', 'restricted in JustCall (dnd)'], ['skipped', 'restricted in JustCall (blacklist)'], ['would add', 'on do not message (dnm)'], ['would add', ''], ['skipped', 'repeated in the file'], ['would add', 'would add and update saved details'],
   ];
   const preview = await load(csv);
   assert.equal(preview.code, 0, preview.err);
@@ -129,7 +129,13 @@ test('a do-not-call entry holds however either number is written', async () => {
     assert.deepEqual(outcome((await load(leads(lead))).rows), [['skipped', 'on the Sales Dialer do-not-call list']], `${stored} ${lead}`);
   }
   dialer({ blocked: [{ contact_number: '03 123 456', status: dnd }] }); // 7 digits without the 0
-  assert.match((await load(leads('+61412345678'))).err, /warning: 1 do-not-call entries have fewer than 8 digits/);
+  assert.match((await load(leads('+61412345678'))).err, /warning: 1 do-not-contact entries have fewer than 8 digits/);
+  dialer({ saved: [{ id: 1, phone_number: '03 123 456', status: 'DNCA' }] });
+  assert.match((await load(leads('+61412345678'))).err, /warning: 1 Sales Dialer do-not-call entries have fewer than 8 digits/);
+  dialer({ saved: [{ id: 1, phone_number: '61412345678', status: 'Active' }], blocked: [{ contact_number: '61412345678', status: { ...NO, dnm: true } }] });
+  const both = await load(leads('+61412345678'));
+  assert.equal(both.rows[0].note, 'would add and update saved details, on do not message (dnm)');
+  assert.doesNotMatch(both.err, /fewer than 8/);
 });
 
 test('one phone is loaded once, however it is written', async () => {

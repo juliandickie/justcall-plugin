@@ -38,7 +38,7 @@ Do this before you message, call, change or delete anyone, and before you look u
 1. `justcall contacts-list --first_name Sam --last_name Lee --across_team true --all` finds a person. Part of a name is enough. If more than one person matches, show the names and numbers and ask which one.
 2. **One person is often saved several times, with one copy for each team member** (`agent_id`). Without `--across_team true`, you see only the copies of the key's owner. A command that takes `--data` has it as a field there, `"across_team": true`. A change by `contact_number` hits every copy that it finds, so use `id` to change one.
 3. Write a number with `+` and its country code. If the code is missing, ask. Never guess it. `--contact_number` finds only the whole number as it was saved, so an empty answer does not prove that the person is not there.
-4. If the user has not named the line to use, show `justcall phone-number-list --all` and ask.
+4. To send a message, if the user has not named the line to use, show `justcall phone-number-list --all` and ask.
 
 ## Who is waiting for a reply
 
@@ -79,7 +79,7 @@ Start from [leads-template.csv](leads-template.csv). `name` and `phone_number` a
 4. After a clear yes, run it again with `--yes`.
 
 - Every number needs `+` and its country code. One bad row stops the whole file.
-- It skips anyone who is already in the campaign, on `dnd`, `dnm` or `blacklist` under any of their numbers, or on `DNCA`.
+- It skips anyone who is already in the campaign, on `dnd` or `blacklist` under any of their numbers, or on `DNCA`. **It still loads people on `dnm`,** because that stops messages, not calls. The preview marks them, so tell the user how many there are.
 - `would add and update saved details` means that this file will overwrite what JustCall holds for that person.
 - `unknown` means that the lead may be in. If the note gives a batch, wait until `justcall bulk-import-contacts-status <batch id>` says `Completed` or `Failed`. If not, look at the campaign in JustCall. Then run a new preview, which skips everyone who made it in, and ask again.
 
@@ -95,6 +95,7 @@ There are two separate lists. When someone asks for no more calls, offer to add 
 - **Add to the JustCall list:** `update-contact-status` with `"contact_number"`, `"add_to": ["dnd"]` and `"across_team": true` in `--data`. Without `across_team`, only one team member's copy changes, and the others can still call. `current` must show the right person. For a number that is not saved, use `bulk-add-contacts-to-blacklist`, also with `"across_team": true`.
 - **Add to the Sales Dialer list:** `sd-bulk-add-dnca`.
 - **Take someone off:** only when the user confirms that the person agreed. Use `"remove_from"` in place of `"add_to"`. That changes only the JustCall list. Taking them off `DNCA` is done in the app, so say that it is still to do.
+- **Check afterwards.** A copy can be saved with the number in another format, and the change can miss it. List the person by name again, look at `status` on every copy, and repeat for any copy that did not change.
 
 ## Delete contacts
 
@@ -104,11 +105,11 @@ There are two separate lists. When someone asks for no more calls, offer to add 
 
 ## Send a message
 
-- **Read `current` in the preview.** `saved_as` is who the number belongs to, and `restricted` is what they asked not to get. Show the user both, with the name of the line. If it is a different person, stop. If `restricted` has `dnm` for a message, or `dnd` for a call, do not send.
+- **Read `current` in the preview.** `saved_as` is who the number belongs to, and `restricted` is what they asked not to get. Show the user both, with the name of the line. If it is a different person, stop. If `saved_as` is empty, the number is not saved in that form, so confirm the person and the number with the user. If `restricted` has `dnm` for a message, or `dnd` for a call, do not send.
 - **Text:** `texts-new` with `justcall_number`, `contact_number` and `body` (1,600 characters). Set `"restrict_once": "Yes"` unless the user wants to repeat a message, because it blocks a duplicate for 24 hours.
 - **WhatsApp:** `whatsapp-message-send`, also with `"restrict_once": "Yes"`. Without a `template_id`, the person must have written in the last 24 hours.
 - **AI voice agent:** `initiate-outbound-call` phones a real person. `has_consent` is a legal statement that they agreed in writing, so never set it on your own. The preview does not check `DNCA`, so look for the number in that list too, and compare the last 8 digits.
-- **Text groups:** `texts-groups-create` sends its `body` to every member as soon as the group exists.
+- **Text groups:** `texts-groups-create` sends its `body` to every member as soon as the group exists. Its preview, and the one of `texts-groups-messages-send`, lists `restricted_members`. Do not send while a member has `dnm`.
 - Put JSON with quotes or apostrophes in a file, or send it on stdin with `--data -`.
 - **Send later:** `schedule_at` works, but JustCall does not say whose clock it uses. Tell the user, and check the time in the app afterwards.
 
