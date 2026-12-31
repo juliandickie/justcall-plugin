@@ -632,6 +632,10 @@ test('nobody on a do-not-contact list is lost on the way', async () => {
 
 test('a number of the wrong length for its country is refused, for your own line too', async () => {
   for (const contact_number of ['+61400000000-12', '+61 400 000 000 (12)', '+61400000000 1', '+1 415-555-0123 101', '+61400000000 +614', '+6140000000']) await stopped(/has 11/, 'texts-new', '--data', text({ contact_number }));
+  const wrong = JSON.stringify({ members: [{ phone_number: '+6140000000', type: 'contact' }] });
+  mock.on['GET /texts/groups/3'] = { json: { group_name: 'G', members: [{ phone_number: '+6140000000' }] } };
+  assert.equal((await justcall('texts-groups-members-remove', '3', '--data', wrong)).code, 0); // it can still be taken out
+  await stopped(/has 11/, 'texts-groups-members-add', '3', '--data', wrong);
   for (const justcall_number of ['my line', '12']) await stopped(/every phone number/, 'texts-new', '--data', text({ justcall_number }), '--yes');
   for (const contact_number of ['+61 0400 000 000', '+61 1300 123 456', '+1 (415) 555-0123', '0400 000 000']) assert.equal((await justcall('texts-new', '--data', text({ contact_number }), '--yes')).code, 0, contact_number);
 });
