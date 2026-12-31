@@ -76,7 +76,7 @@ Start from [leads-template.csv](leads-template.csv). `name` and `phone_number` a
 1. Ask the user whether these people agreed to be called. The law differs by country, and this command cannot know.
 2. `justcall sales-dialer-campaign-list --all` gives the campaign ids. If more than one could be meant, ask.
 3. `justcall campaign-load leads.csv --campaign <id>` is the preview. Tell the user the campaign name, how many would be added, and how many are skipped and why.
-4. After a clear yes, run it again with `--yes`.
+4. After a clear yes, run it again with `--yes`. Allow a long timeout, or run it in the background, because JustCall can take 10 minutes for each 250 leads. The number of each batch is shown as soon as it is sent.
 
 - Every number needs `+` and its country code. One bad row stops the whole file.
 - It skips anyone who is already in the campaign, on `dnd` or `blacklist` under any of their numbers, or on `DNCA`. **It still loads people on `dnm`,** because that stops messages, not calls. The preview marks them, so tell the user how many there are.
@@ -100,8 +100,8 @@ There are two separate lists. When someone asks for no more calls, offer to add 
 ## Correct a phone number
 
 1. List the person by name with `--across_team true --all`. Each team member's copy has its own `id`.
-2. **If a CRM such as ActiveCampaign is linked to JustCall, change the number there first,** wait a minute, and list the person again. New copies with the new number can appear by themselves, one for each team member, while the old copies stay. If they did, delete the old ones by `--id`, after a clear yes.
-3. If not, use `update-contact` with the `id` and the new `contact_number`, once for each copy. JustCall refuses it when that team member already has a contact with the new number. Then the old copy is the one to delete.
+2. **If a CRM such as ActiveCampaign is linked to JustCall, change the number there first,** wait a minute, and list the person again. New copies with the new number can appear by themselves, one for each team member, while the old copies stay. **First look at `status` and `notes` on each old copy.** If one has `dnd`, `dnm` or `blacklist`, put the same on the new copies with `update-contact-status`, or the person's request is lost with the old copy. If the old number is on `DNCA`, add the new one with `sd-bulk-add-dnca`. Then delete the old copies by `--id`, after a clear yes.
+3. If not, use `update-contact` with the `id` and the new `contact_number`, once for each copy. JustCall refuses it when that team member already has a contact with the new number. Then the old copy is the one to delete, and step 2 says what to move over first. `DNCA` goes by number, so add the new number there too.
 4. A number with its country code and the same number without it count as two numbers, so check both.
 
 ## Delete contacts

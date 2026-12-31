@@ -41,7 +41,7 @@ test('every endpoint sends its own method, route, filters and body, and no write
     const filters = Object.entries(query).filter(([, f]) => f.required).flatMap(([q, f]) => [`--${q}`, String([sample(f, q)].flat()[0])]);
     const data = body && { ...sample({ type: 'object', fields: body }), ...ALSO[name]?.data };
     const args = [name, ...ids, ...filters, ...(ALSO[name]?.flags ?? []), ...(data ? ['--data', JSON.stringify(data)] : [])];
-    mock.on = { 'GET /contacts': list([]), 'GET /contacts/blacklist': list([]), 'GET /texts/groups/90': { json: { members: [] } }, 'GET /sales_dialer/contacts': list([]) };
+    mock.on = { 'GET /contacts': list([]), 'GET /contacts/blacklist': list([]), 'GET /texts/groups/90': { json: { members: [{ phone_number: '61400000000' }] } }, 'GET /sales_dialer/contacts': list([]) };
 
     if (!isRead(name)) {
       mock.requests.length = 0;
@@ -537,4 +537,75 @@ test('help names every command, and the fields of one', async () => {
   for (const name of Object.keys(ENDPOINTS)) assert.ok(out.includes(`  ${name} `), name);
   assert.match((await justcall('help', 'texts-new')).out, /body\*  string(.|\n)*restrict_once  string, one of: Yes, No/);
   assert.match((await justcall('nonsense')).err, /Unknown command/);
+});
+
+const stopped = async (pattern, ...argv) => {
+  const { code, err } = await justcall(...argv);
+  assert.equal(code, 1, argv.join(' '));
+  assert.match(err, pattern);
+};
+
+test('only the lookups are reads, so no change can run without --yes or go out twice', () => {
+  for (const [name, { method }] of Object.entries(ENDPOINTS)) assert.equal(isRead(name), method === 'GET' || name === 'texts-checkreply', name);
+});
+
+const text = (over = {}) => JSON.stringify({ body: 'Hi', contact_number: '+61400000000', justcall_number: '+61700000000', ...over });
+
+test('a field with more than one phone number, or none, is refused, because its restrictions would not show', async () => {
+  for (const contact_number of ['+61400000000 ext 12', '+61400000000, +61400000001', '6.14E+10', '+614000000001234567']) await stopped(/at most 15, with nothing else/, 'texts-new', '--data', text({ contact_number }), '--yes');
+  for (const field of ['body', 'justcall_number', 'contact_number']) await stopped(new RegExp(`${field} is required`), 'texts-new', '--data', text({ [field]: ' ' }), '--yes');
+  const contact = { ...sample({ type: 'object', fields: ENDPOINTS['create-contact'].body }), other_numbers: [{ label: 'x', number: '' }] };
+  await stopped(/at least 5 digits/, 'create-contact', '--data', JSON.stringify(contact), '--yes');
+  for (const id of ['1e3', '0x10', ' ']) assert.equal((await justcall('delete-contact', '--id', id, '--yes')).code, 1);
+  await stopped(/Usage/, 'sd-delete-contact', ' ', '--yes');
+  assert.deepEqual(mock.requests, []);
+});
+
+test('a time that JustCall could read as "send now" is refused', async () => {
+  for (const schedule_at of ['', 'tomorrow 9am', '2999-02-30 09:00:00', '2999-01-01', '2999-01-01 25:00:00', '2999-01-01T09:00:00', null]) assert.match((await justcall('texts-new', '--data', text({ schedule_at }), '--yes')).err, /schedule_at must be/, schedule_at);
+  await stopped(/in the past/, 'texts-new', '--data', text({ schedule_at: '2020-01-01 00:00:00' }), '--yes');
+  assert.deepEqual(mock.requests, []);
+  mock.on['POST /texts/new'] = { json: { status: 'success' } };
+  assert.equal((await justcall('texts-new', '--data', text({ schedule_at: '2999-12-31 09:00:00' }), '--yes')).code, 0);
+});
+
+test('a write is done only when the answer says so', async () => {
+  for (const json of [{ status: false, message: 'Insufficient credits' }, { status: 500 }, { success: false }, { error: 'Invalid number' }, { errors: ['x'] }, { status: '' }, { status: 'queued' }]) {
+    mock.on['POST /texts/new'] = { json };
+    const sent = await justcall('texts-new', '--data', text(), '--yes');
+    assert.equal(sent.code, 1, JSON.stringify(json));
+  }
+  mock.on['POST /texts/new'] = { status: 303, json: {} };
+  assert.match((await justcall('texts-new', '--data', text(), '--yes')).err, /HTTP 303.*may or may not have happened/);
+  for (const [name, json] of [['initiate-outbound-call', { status: 'success', data: { status: 'failed' } }], ['texts-new', { status: 'success', data: [{ id: 1 }, { id: 2, delivery_status: 'Not Delivered' }] }]]) {
+    mock.on[`${ENDPOINTS[name].method} ${ENDPOINTS[name].route.replace('/v2.1', '')}`] = { json };
+    const data = { ...sample({ type: 'object', fields: ENDPOINTS[name].body }), contact_number: '+61400000000' };
+    assert.match((await justcall(name, '--data', JSON.stringify(data), '--yes')).err, /did not do all of this \(1 /, name);
+  }
+});
+
+test('a --data file must be UTF-8, or the customer gets damaged letters', async () => {
+  const file = path.join(dir, 'body.json');
+  await writeFile(file, Buffer.from(text({ body: 'Caf\xe9' }), 'latin1'));
+  await stopped(/not UTF-8/, 'texts-new', '--data', file, '--yes');
+  await writeFile(file, String.fromCharCode(0xfeff) + text({ body: 'Café' }));
+  mock.on['POST /texts/new'] = { json: { status: 'success' } };
+  assert.equal((await justcall('texts-new', '--data', file, '--yes')).code, 0);
+  assert.equal(mock.writes().at(-1).body.body, 'Café');
+});
+
+test('a recording never replaces a file, and an empty group is not a checked one', async () => {
+  const file = path.join(dir, 'notes.txt');
+  await writeFile(file, 'mine');
+  await stopped(/exists already/, 'call-recording-download', '5', '--out', file);
+  assert.equal(await readFile(file, 'utf8'), 'mine');
+  mock.on['GET /texts/groups/12'] = { json: { members: [], total_members: 3 } };
+  await stopped(/could not be checked/, 'texts-groups-messages-send', '12', '--data', JSON.stringify(sample({ type: 'object', fields: ENDPOINTS['texts-groups-messages-send'].body })));
+});
+
+test('a do-not-call change for one copy says that the others stay', async () => {
+  mock.on['GET /contacts'] = list([]);
+  const change = (more) => justcall('update-contact-status', '--data', JSON.stringify({ contact_number: '61400000000', add_to: ['dnd'], ...more }));
+  assert.match((await change()).err, /only the copies of the person who owns the key/);
+  assert.doesNotMatch((await change({ across_team: true })).err, /only the copies/);
 });

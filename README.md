@@ -49,9 +49,9 @@ The command tests the key and shows your phone lines, so that you can see it is 
 - **Nothing is sent or changed without a yes.** Every command that sends, changes or deletes shows a preview until `--yes` is added. The preview shows what is there now, such as the call note that would be replaced. For a message, it shows who the number belongs to and whether they asked not to be contacted. For a text group, it lists the members who did.
 - **The campaign loader leaves out do-not-call people.** It checks each lead against your JustCall list, for every team member and under each of a contact's numbers, and against your Sales Dialer list. It does not matter how the number is written. If a list cannot be read, nobody is loaded. Someone who only asked for no messages is still loaded, and the preview marks them.
 - **Nobody falls off the waiting list by accident.** An automatic text, a failed message or an unanswered callback does not count as a reply. The person stays on the list, with the reason.
-- **The ready-made jobs read every page.** If JustCall counts more records than it sends, they stop and say so. JustCall gives no count for contacts, so a gap there cannot be seen.
+- **The ready-made jobs read every page.** If JustCall counts more records than it sends, they stop and say so. There are two exceptions. JustCall gives no count for contacts, so a gap there cannot be seen. The count of a campaign includes people who were removed from it, so there the loader only prints a note.
 - **Lost answers are not repeated.** If the connection drops during a change, the command says that the result is unknown instead of trying again.
-- **A blank or short phone number is refused** in every command that sends, changes or deletes. JustCall says that it deletes every contact that contains the number, so a blank one could reach them all.
+- **A blank, short or odd phone number is refused** in every command that sends, changes or deletes. JustCall says that it deletes every contact that contains the number, so a blank one could reach them all.
 
 It cannot know who agreed to be called or texted. That part, and the law in each country, stays with you.
 

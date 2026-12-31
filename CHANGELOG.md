@@ -5,6 +5,13 @@
 - `across_team` with an `id` is refused. JustCall ignores it there, so "do not call, for the whole team" changed one person's copy and looked finished.
 - The preview of a delete by number always warns that JustCall deletes every contact that contains the number. It used to warn only when nobody had exactly that number.
 - The skill says how to correct a phone number, and what happens when a linked CRM has already done it.
+- A field with two phone numbers, or a number with an extension, is refused. The preview showed no restriction for it, even for someone who asked for no messages.
+- A blank or unreadable `schedule_at`, or one in the past, is refused. JustCall sends a text at once when it gets no time.
+- A change is done only when the answer says so. `status: false`, `success: false`, an `error` field and a redirect no longer count.
+- A blank message, a `--data` file that is not UTF-8, and an empty text group are refused.
+- `campaign-load` prints the number of each batch as soon as it is sent, drops a 0 after the country code where none belongs, and no longer takes two US numbers with the same last 8 digits for one.
+- `update-contact-status` by number warns when it changes only your own copy of the contact.
+- `call-recording-download` does not replace a file that exists.
 
 ## 0.1.1
 

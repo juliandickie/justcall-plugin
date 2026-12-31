@@ -141,8 +141,11 @@ test('a do-not-call entry holds however either number is written', async () => {
 test('one phone is loaded once, however it is written', async () => {
   dialer({ saved: [{ id: 1, phone_number: '0412 345 678', status: 'Active' }] });
   assert.match((await load(leads('+61412345678'))).rows[0].note, /update saved details/);
+  assert.deepEqual((await load(leads('+61 0498 765 432', '+39 06 123456', '+1 415 555 0123', '+1 215 555 0123'))).rows.map((r) => [r.phone_number, r.result]), [['+61498765432', 'would add'], ['+3906123456', 'would add'], ['+14155550123', 'would add'], ['+12155550123', 'would add']]);
   mock.on['GET /sales_dialer/contacts/bulk_import/status/B'] = { json: { import_status: 'COMPLETED', results: [{ index: '0', status: 'Created' }] } };
-  assert.equal((await load(leads('+61412345678'), '--yes')).code, 0);
+  const loaded = await load(leads('+61412345678'), '--yes');
+  assert.equal(loaded.code, 0);
+  assert.match(loaded.err, /Sent batch B with 1 leads/);
   mock.requests.length = 0;
   dialer({ members: [{ id: 1, phone_number: '0412 345 678' }] });
   assert.deepEqual(outcome((await load(leads('+61412345678', '+61498765432', '+61 0498 765 432'))).rows), [['skipped', 'already in the campaign'], ['would add', ''], ['skipped', 'repeated in the file']]);
