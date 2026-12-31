@@ -481,7 +481,7 @@ test('a recording is saved only when it is one, and only when it is whole', asyn
 });
 
 test('with several accounts, the user must choose', async () => {
-  assert.equal((await stat(accountsPath(env))).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal((await stat(accountsPath(env))).mode & 0o777, 0o600);
   await saveAccount('other', { api_key: 'k2', api_secret: 's2' }, env);
   assert.match((await justcall('users-list')).err, /Add --account with one of: main, other/);
   mock.key = 'k2:s2';
