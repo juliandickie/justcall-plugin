@@ -32,6 +32,17 @@ export async function startMock() {
   return mock;
 }
 
+// Contacts that can be changed. JustCall refuses a number that the same team member already holds, as written.
+export const contactBook = (mock, contacts) => {
+  mock.on['PUT /contacts'] = ({ body }) => {
+    const contact = contacts.find((c) => c.id === body.id);
+    const taken = contacts.some((c) => c !== contact && c.agent_id === contact.agent_id && c.contact_number === body.contact_number);
+    if (taken) return { status: 400, json: { status: 'error', message: `A contact with the contact number ${body.contact_number} already exists for the agent with agent_id ${contact.agent_id}` } };
+    Object.assign(contact, body);
+    return { json: { status: 'success', data: [contact] } };
+  };
+};
+
 // A list that pages the way JustCall's do. `start` is the number of its first page. Page 0 of a list
 // that starts at 1 answers with page 1.
 export const list = (records, { start = 0, ...extra } = {}) => ({ query }) => {

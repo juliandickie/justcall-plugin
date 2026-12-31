@@ -36,7 +36,7 @@ Only the account owner and admins can see an API key in JustCall.
 Do this before you message, call, change or delete anyone, and before you look up a call.
 
 1. `justcall contacts-list --first_name Sam --last_name Lee --across_team true --all` finds a person. Part of a name is enough. If more than one person matches, show the names and numbers and ask which one.
-2. **One person is often saved several times, with one copy for each team member** (`agent_id`). Without `--across_team true`, you see only the copies of the key's owner. A command that takes `--data` has it as a field there, `"across_team": true`. A change by `contact_number` hits every copy that it finds, so use `id` to change one.
+2. **One person is often saved several times, with one copy for each team member** (`agent_id`). Without `--across_team true`, you see only the copies of the key's owner. A command that takes `--data` has it as a field there, `"across_team": true`. A change by `contact_number` hits every copy that it finds, so use `id` to change one. With an `id`, `across_team` does nothing, and the command refuses the pair.
 3. Write a number with `+` and its country code. If the code is missing, ask. Never guess it. `--contact_number` finds only the whole number as it was saved, so an empty answer does not prove that the person is not there.
 4. To send a message, if the user has not named the line to use, show `justcall phone-number-list --all` and ask.
 
@@ -96,6 +96,13 @@ There are two separate lists. When someone asks for no more calls, offer to add 
 - **Add to the Sales Dialer list:** `sd-bulk-add-dnca`.
 - **Take someone off:** only when the user confirms that the person agreed. Use `"remove_from"` in place of `"add_to"`. That changes only the JustCall list. Taking them off `DNCA` is done in the app, so say that it is still to do.
 - **Check afterwards.** A copy can be saved with the number in another format, and the change can miss it. List the person by name again, look at `status` on every copy, and repeat for any copy that did not change.
+
+## Correct a phone number
+
+1. List the person by name with `--across_team true --all`. Each team member's copy has its own `id`.
+2. **If a CRM such as ActiveCampaign is linked to JustCall, change the number there first,** wait a minute, and list the person again. New copies with the new number can appear by themselves, one for each team member, while the old copies stay. If they did, delete the old ones by `--id`, after a clear yes.
+3. If not, use `update-contact` with the `id` and the new `contact_number`, once for each copy. JustCall refuses it when that team member already has a contact with the new number. Then the old copy is the one to delete.
+4. A number with its country code and the same number without it count as two numbers, so check both.
 
 ## Delete contacts
 

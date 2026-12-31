@@ -6,7 +6,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { ENDPOINTS, accountsPath, isRead, saveAccount } from '../lib/api.mjs';
 import { run } from '../lib/cli.mjs';
 import { start } from './harness.js';
-import { list, startMock } from './mock.js';
+import { contactBook, list, startMock } from './mock.js';
 
 let mock; let dir; let env; let slept; let io; let justcall; let stop;
 beforeEach(async () => { ({ mock, dir, env, slept, io, justcall, stop } = await start()); });
@@ -372,6 +372,33 @@ test('a change by a number that nobody has warns that it can still reach others'
   mock.on['GET /contacts'] = list(people(1));
   assert.doesNotMatch((await justcall('delete-contact', '--contact_number', '+61 400 000 000')).err, /no contact has/);
   assert.equal(mock.requests.at(-1).query.get('contact_number'), '61400000000');
+});
+
+test('across_team with an id is refused, because JustCall then changes one copy only', async () => {
+  for (const argv of [
+    ['delete-contact', '--id', '5', '--across_team', 'true'],
+    ['update-contact', '--data', '{"id":5,"across_team":true,"email":"a@b.co"}'],
+    ['update-contact-status', '--data', '{"id":5,"across_team":true,"add_to":["dnd"]}'],
+  ]) assert.match((await justcall(...argv, '--yes')).err, /across_team works only with contact_number/);
+  assert.deepEqual(mock.requests, []);
+  assert.equal((await justcall('delete-contact', '--id', '5', '--across_team', 'false')).code, 0);
+});
+
+test('a delete by number always says that it can reach more than the preview shows', async () => {
+  mock.on['GET /contacts'] = list(people(1));
+  assert.match((await justcall('delete-contact', '--contact_number', '61400000000')).err, /deletes every contact that contains this number/);
+  assert.doesNotMatch((await justcall('delete-contact', '--id', '5')).err, /every contact/);
+});
+
+test('a number that the same team member already holds is refused, with the reason', async () => {
+  const contacts = [{ id: 1, agent_id: 7, contact_number: '61400000001' }, { id: 2, agent_id: 7, contact_number: '61400000002' }, { id: 3, agent_id: 8, contact_number: '61400000003' }];
+  contactBook(mock, contacts);
+  const change = (id) => justcall('update-contact', '--data', JSON.stringify({ id, contact_number: '61400000002' }), '--yes');
+  const refused = await change(1);
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /already exists for the agent with agent_id 7/);
+  assert.equal(contacts[0].contact_number, '61400000001');
+  assert.equal((await change(3)).code, 0); // another team member's copy
 });
 
 test('a preview of a group message names the members who asked for no messages', async () => {
