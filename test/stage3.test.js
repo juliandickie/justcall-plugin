@@ -132,7 +132,9 @@ test('a do-not-call entry holds however either number is written', async () => {
   assert.match((await load(leads('+61412345678'))).err, /warning: 1 do-not-contact entries have fewer than 8 digits/);
   dialer({ saved: [{ id: 1, phone_number: '03 123 456', status: 'DNCA' }] });
   assert.match((await load(leads('+61412345678'))).err, /warning: 1 Sales Dialer do-not-call entries have fewer than 8 digits/);
-  dialer({ saved: [{ id: 1, phone_number: '61412345678', status: 'Active' }], blocked: [{ contact_number: '61412345678', status: { ...NO, dnm: true } }] });
+  dialer({ members: [{ id: 1, phone_number: '+46 08 123456' }] });
+  assert.deepEqual(outcome((await load(leads('+46 8 123456'))).rows), [['skipped', 'already in the campaign']]);
+  dialer({ saved: [{ id: 1, phone_number: '61412345678', status: 'Active' }], blocked: [{ contact_number: '61412345678', other_numbers: [{ number: '' }], status: { ...NO, dnm: true } }] });
   const both = await load(leads('+61412345678'));
   assert.equal(both.rows[0].note, 'would add and update saved details, on do not message (dnm)');
   assert.doesNotMatch(both.err, /fewer than 8/);
