@@ -10,7 +10,8 @@
 - A change is done only when the answer says so. `status: false`, `success: false`, an `error` field and a redirect no longer count.
 - A blank message, a `--data` file that is not UTF-8, and an empty text group are refused.
 - `campaign-load` prints the number of each batch as soon as it is sent, drops a 0 after the country code where none belongs, and no longer takes two US numbers with the same last 8 digits for one.
-- `update-contact-status` by number warns when it changes only your own copy of the contact.
+- `update-contact-status` by number, and `bulk-add-contacts-to-blacklist`, warn when they change only your own copy of the contact. A change that failed for one team member is no longer a success.
+- Two restricted people whose records carry no real id were counted as one, so one could be called. Both count now.
 - `call-recording-download` does not replace a file that exists.
 
 ## 0.1.1

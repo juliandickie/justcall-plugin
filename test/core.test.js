@@ -603,9 +603,25 @@ test('a recording never replaces a file, and an empty group is not a checked one
   await stopped(/could not be checked/, 'texts-groups-messages-send', '12', '--data', JSON.stringify(sample({ type: 'object', fields: ENDPOINTS['texts-groups-messages-send'].body })));
 });
 
+test('nobody on a do-not-contact list is lost on the way', async () => {
+  const dnm = { blacklist: false, dnd: false, dnm: true };
+  mock.on['GET /contacts'] = list([]);
+  mock.on['GET /contacts/blacklist'] = list([{ id: 0, contact_number: '61499999999', status: dnm }, { id: 0, contact_number: '61400000000', status: dnm }]);
+  assert.deepEqual((await justcall('texts-new', '--data', text())).json().current.restricted, ['dnm']);
+  mock.on['GET /contacts/blacklist'] = list([{ id: 1, contact_number: '61499999999', other_numbers: [{ phone_number: '61400000000' }], status: dnm }]);
+  await stopped(/another number that cannot be read/, 'texts-new', '--data', text());
+  mock.on['POST /contacts/bulk-add/blacklist'] = { json: { status: 'success', data: { added: { numbers: ['61400000000'] }, failed: { agent_ids: [3] } } } };
+  await stopped(/did not do all of this \(1 /, 'bulk-add-contacts-to-blacklist', '--data', '{"add_to":["dnd"],"across_team":true,"contact_numbers":["61400000000"]}', '--yes');
+});
+
+test('a number with its country code is a number', async () => {
+  for (const number of ['+61400000000', '61400000000']) assert.equal((await justcall('call-list', '--contact_number', number, '--per_page', '5')).code, 0);
+});
+
 test('a do-not-call change for one copy says that the others stay', async () => {
   mock.on['GET /contacts'] = list([]);
   const change = (more) => justcall('update-contact-status', '--data', JSON.stringify({ contact_number: '61400000000', add_to: ['dnd'], ...more }));
   assert.match((await change()).err, /only the copies of the person who owns the key/);
   assert.doesNotMatch((await change({ across_team: true })).err, /only the copies/);
+  assert.match((await justcall('bulk-add-contacts-to-blacklist', '--data', '{"add_to":["dnd"],"contact_numbers":["61400000000"]}')).err, /only the copies/);
 });
