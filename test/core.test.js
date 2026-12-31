@@ -610,8 +610,46 @@ test('nobody on a do-not-contact list is lost on the way', async () => {
   assert.deepEqual((await justcall('texts-new', '--data', text())).json().current.restricted, ['dnm']);
   mock.on['GET /contacts/blacklist'] = list([{ id: 1, contact_number: '61499999999', other_numbers: [{ phone_number: '61400000000' }], status: dnm }]);
   await stopped(/another number that cannot be read/, 'texts-new', '--data', text());
+  // A saved field that holds more than one phone, or an extension, and a number that does.
+  for (const [saved, to] of [['+61400000000 ext 12', '+61400000000'], ['0400 000 000 / 0498 765 432', '+61400000000'], ['0498 765 432 / 0400 000 000', '+61400000000'], ['+61498765432+61400000000', '+61498765432'],
+    ['04000000000498765432', '+61400000000'], ['+8613800138000', '+8613800138000 12'], ['491701234567', '+49 170 1234567-12'], ['+351 0212 345', '+351 212 345'], ['+216 71 234 567', '+216 071 234 567']]) {
+    mock.on['GET /contacts/blacklist'] = list([{ id: 1, contact_number: saved, status: dnm }]);
+    const answer = await justcall('texts-new', '--data', text({ contact_number: to }));
+    assert.deepEqual(answer.json().current.restricted, ['dnm'], `${saved} ${to}`);
+  }
+  for (const [saved, to] of [['+8613800138000', '+8613800139999'], ['61498765432', '+61400000000']]) {
+    mock.on['GET /contacts/blacklist'] = list([{ id: 1, contact_number: saved, status: dnm }]);
+    assert.deepEqual((await justcall('texts-new', '--data', text({ contact_number: to }))).json().current.restricted, [], `${saved} ${to}`);
+  }
+  mock.on['GET /contacts/blacklist'] = list([{ id: 1, contact_number: '', status: dnm }]);
+  assert.match((await justcall('texts-new', '--data', text())).err, /1 do-not-contact entries have no number that can be read/);
+  mock.on['GET /contacts/blacklist'] = list([{ id: '0', contact_number: '', other_numbers: [{ number: '61499999999' }], status: dnm }, { id: '0', contact_number: '61400000000', status: dnm }]);
+  const two = await justcall('texts-new', '--data', text());
+  assert.deepEqual([two.json().current.restricted, /no number that can be read/.test(two.err)], [['dnm'], false]);
   mock.on['POST /contacts/bulk-add/blacklist'] = { json: { status: 'success', data: { added: { numbers: ['61400000000'] }, failed: { agent_ids: [3] } } } };
   await stopped(/did not do all of this \(1 /, 'bulk-add-contacts-to-blacklist', '--data', '{"add_to":["dnd"],"across_team":true,"contact_numbers":["61400000000"]}', '--yes');
+});
+
+test('a number of the wrong length for its country is refused, for your own line too', async () => {
+  for (const contact_number of ['+61400000000-12', '+61 400 000 000 (12)', '+61400000000 1', '+1 415-555-0123 101', '+61400000000 +614', '+6140000000']) await stopped(/has 11/, 'texts-new', '--data', text({ contact_number }));
+  for (const justcall_number of ['my line', '12']) await stopped(/every phone number/, 'texts-new', '--data', text({ justcall_number }), '--yes');
+  for (const contact_number of ['+61 0400 000 000', '+61 1300 123 456', '+1 (415) 555-0123', '0400 000 000']) assert.equal((await justcall('texts-new', '--data', text({ contact_number }), '--yes')).code, 0, contact_number);
+});
+
+test('a scheduled time that may be in the past already gives a warning', async () => {
+  const at = (hours) => new Date(Date.now() + hours * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
+  for (const [hours, why] of [[-11, /at once/], [13, /at once/], [15, /^((?!at once).)*$/s]]) assert.match((await justcall('texts-new', '--data', text({ schedule_at: at(hours) }))).err, why, String(hours));
+  await stopped(/in the past/, 'texts-new', '--data', text({ schedule_at: at(-13) }), '--yes');
+  await stopped(/must be written like/, 'texts-new', '--data', text({ schedule_at: `${at(50)} UTC` }), '--yes');
+});
+
+test('an answer that names an error in any form is not a success', async () => {
+  for (const json of [{ status: 'success', errors: { contact_number: ['invalid'] } }, { success: 'false' }]) {
+    mock.on['POST /texts/new'] = { json };
+    await stopped(/not a clear success/, 'texts-new', '--data', text(), '--yes');
+  }
+  mock.on['POST /texts/new'] = { json: { status: 200, data: [{ id: 1 }] } };
+  assert.equal((await justcall('texts-new', '--data', text(), '--yes')).code, 0);
 });
 
 test('a number with its country code is a number', async () => {

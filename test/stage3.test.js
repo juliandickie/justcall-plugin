@@ -132,6 +132,11 @@ test('a do-not-call entry holds however either number is written', async () => {
   assert.match((await load(leads('+61412345678'))).err, /warning: 1 do-not-contact entries have fewer than 8 digits/);
   dialer({ saved: [{ id: 1, phone_number: '03 123 456', status: 'DNCA' }] });
   assert.match((await load(leads('+61412345678'))).err, /warning: 1 Sales Dialer do-not-call entries have fewer than 8 digits/);
+  dialer();
+  assert.deepEqual(outcome((await load(leads('+971 050 1234567', '+971 50 1234567', '+961 3 123456', '+961 03 123456'))).rows), [['would add', ''], ['skipped', 'repeated in the file'], ['would add', ''], ['skipped', 'repeated in the file']]);
+  assert.match((await load(leads('+61412345678-12'))).err, /not a number with its country code/);
+  dialer({ saved: [{ id: 1, phone_number: null, status: 'DNCA' }] });
+  assert.match((await load(leads('+61412345678'))).err, /1 Sales Dialer do-not-call entries have no number that can be read/);
   dialer({ members: [{ id: 1, phone_number: '+46 08 123456' }] });
   assert.deepEqual(outcome((await load(leads('+46 8 123456'))).rows), [['skipped', 'already in the campaign']]);
   dialer({ saved: [{ id: 1, phone_number: '61412345678', status: 'Active' }], blocked: [{ contact_number: '61412345678', other_numbers: [{ number: '' }], status: { ...NO, dnm: true } }] });
