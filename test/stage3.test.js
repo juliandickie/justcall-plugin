@@ -134,6 +134,7 @@ test('a do-not-call entry holds however either number is written', async () => {
   assert.match((await load(leads('+61412345678'))).err, /warning: 1 Sales Dialer do-not-call entries have fewer than 8 digits/);
   dialer();
   assert.deepEqual(outcome((await load(leads('+971 050 1234567', '+971 50 1234567', '+961 3 123456', '+961 03 123456'))).rows), [['would add', ''], ['skipped', 'repeated in the file'], ['would add', ''], ['skipped', 'repeated in the file']]);
+  assert.deepEqual(outcome((await load(leads('+971 50 1234567', '+971 050 1234567', '+1 202 555 0123', '+1 220 555 0123'))).rows), [['would add', ''], ['skipped', 'repeated in the file'], ['would add', ''], ['would add', '']]);
   assert.match((await load(leads('+61412345678-12'))).err, /not a number with its country code/);
   dialer({ saved: [{ id: 1, phone_number: null, status: 'DNCA' }] });
   assert.match((await load(leads('+61412345678'))).err, /1 Sales Dialer do-not-call entries have no number that can be read/);
