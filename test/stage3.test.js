@@ -122,7 +122,7 @@ test('campaign-load never loads a do-not-call person, under any of their numbers
 
 test('a do-not-call entry holds however either number is written', async () => {
   const dnd = { ...NO, dnd: true };
-  for (const [stored, lead] of [['61412345678', '+61 0412 345 678'], ['0412 345 678', '+61412345678'], ['4155550123', '+14155550123'], ['0412345678', '+61 0412 345 678'], ['06 123456', '+39 06 123456'], ['+610412345678', '+61412345678'], ['+44 (0)7911 123456', '+447911123456']]) {
+  for (const [stored, lead] of [['61412345678', '+61 0412 345 678'], ['0412 345 678', '+61412345678'], ['4155550123', '+14155550123'], ['0412345678', '+61 0412 345 678'], ['06 123456', '+39 06 123456'], ['+610412345678', '+61412345678'], ['+44 (0)7911 123456', '+447911123456'], ['+46 08 123456', '+46 08 123456'], ['0046 08 123456', '+46 08 123456'], ['+46 08 123456', '+46 8 123456'], ['+46 8 123456', '+46 08 123456'], ['+46 (0)8 123456', '+468123456']]) {
     dialer({ blocked: [{ contact_number: stored, status: dnd }] });
     assert.deepEqual(outcome((await load(leads(lead))).rows), [['skipped', 'restricted in JustCall (dnd)']], `${stored} ${lead}`);
     dialer({ saved: [{ id: 1, phone_number: stored, status: 'DNCA' }] });
@@ -132,7 +132,15 @@ test('a do-not-call entry holds however either number is written', async () => {
   assert.match((await load(leads('+61412345678'))).err, /warning: 1 do-not-contact entries have fewer than 8 digits/);
   dialer({ saved: [{ id: 1, phone_number: '03 123 456', status: 'DNCA' }] });
   assert.match((await load(leads('+61412345678'))).err, /warning: 1 Sales Dialer do-not-call entries have fewer than 8 digits/);
-  dialer({ saved: [{ id: 1, phone_number: '61412345678', status: 'Active' }], blocked: [{ contact_number: '61412345678', status: { ...NO, dnm: true } }] });
+  dialer();
+  assert.deepEqual(outcome((await load(leads('+971 050 1234567', '+971 50 1234567', '+961 3 123456', '+961 03 123456'))).rows), [['would add', ''], ['skipped', 'repeated in the file'], ['would add', ''], ['skipped', 'repeated in the file']]);
+  assert.deepEqual(outcome((await load(leads('+971 50 1234567', '+971 050 1234567', '+1 202 555 0123', '+1 220 555 0123'))).rows), [['would add', ''], ['skipped', 'repeated in the file'], ['would add', ''], ['would add', '']]);
+  assert.match((await load(leads('+61412345678-12'))).err, /not a number with its country code/);
+  dialer({ saved: [{ id: 1, phone_number: null, status: 'DNCA' }] });
+  assert.match((await load(leads('+61412345678'))).err, /1 Sales Dialer do-not-call entries have no number that can be read/);
+  dialer({ members: [{ id: 1, phone_number: '+46 08 123456' }] });
+  assert.deepEqual(outcome((await load(leads('+46 8 123456'))).rows), [['skipped', 'already in the campaign']]);
+  dialer({ saved: [{ id: 1, phone_number: '61412345678', status: 'Active' }], blocked: [{ contact_number: '61412345678', other_numbers: [{ number: '' }], status: { ...NO, dnm: true } }] });
   const both = await load(leads('+61412345678'));
   assert.equal(both.rows[0].note, 'would add and update saved details, on do not message (dnm)');
   assert.doesNotMatch(both.err, /fewer than 8/);
@@ -141,8 +149,11 @@ test('a do-not-call entry holds however either number is written', async () => {
 test('one phone is loaded once, however it is written', async () => {
   dialer({ saved: [{ id: 1, phone_number: '0412 345 678', status: 'Active' }] });
   assert.match((await load(leads('+61412345678'))).rows[0].note, /update saved details/);
+  assert.deepEqual((await load(leads('+61 0498 765 432', '+39 06 123456', '+1 415 555 0123', '+1 215 555 0123'))).rows.map((r) => [r.phone_number, r.result]), [['+61498765432', 'would add'], ['+3906123456', 'would add'], ['+14155550123', 'would add'], ['+12155550123', 'would add']]);
   mock.on['GET /sales_dialer/contacts/bulk_import/status/B'] = { json: { import_status: 'COMPLETED', results: [{ index: '0', status: 'Created' }] } };
-  assert.equal((await load(leads('+61412345678'), '--yes')).code, 0);
+  const loaded = await load(leads('+61412345678'), '--yes');
+  assert.equal(loaded.code, 0);
+  assert.match(loaded.err, /Sent batch B with 1 leads/);
   mock.requests.length = 0;
   dialer({ members: [{ id: 1, phone_number: '0412 345 678' }] });
   assert.deepEqual(outcome((await load(leads('+61412345678', '+61498765432', '+61 0498 765 432'))).rows), [['skipped', 'already in the campaign'], ['would add', ''], ['skipped', 'repeated in the file']]);

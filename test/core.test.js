@@ -6,7 +6,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { ENDPOINTS, accountsPath, isRead, saveAccount } from '../lib/api.mjs';
 import { run } from '../lib/cli.mjs';
 import { start } from './harness.js';
-import { list, startMock } from './mock.js';
+import { contactBook, list, startMock } from './mock.js';
 
 let mock; let dir; let env; let slept; let io; let justcall; let stop;
 beforeEach(async () => { ({ mock, dir, env, slept, io, justcall, stop } = await start()); });
@@ -41,7 +41,7 @@ test('every endpoint sends its own method, route, filters and body, and no write
     const filters = Object.entries(query).filter(([, f]) => f.required).flatMap(([q, f]) => [`--${q}`, String([sample(f, q)].flat()[0])]);
     const data = body && { ...sample({ type: 'object', fields: body }), ...ALSO[name]?.data };
     const args = [name, ...ids, ...filters, ...(ALSO[name]?.flags ?? []), ...(data ? ['--data', JSON.stringify(data)] : [])];
-    mock.on = { 'GET /contacts': list([]), 'GET /contacts/blacklist': list([]), 'GET /texts/groups/90': { json: { members: [] } }, 'GET /sales_dialer/contacts': list([]) };
+    mock.on = { 'GET /contacts': list([]), 'GET /contacts/blacklist': list([]), 'GET /texts/groups/90': { json: { members: [{ phone_number: '61400000000' }] } }, 'GET /sales_dialer/contacts': list([]) };
 
     if (!isRead(name)) {
       mock.requests.length = 0;
@@ -374,6 +374,33 @@ test('a change by a number that nobody has warns that it can still reach others'
   assert.equal(mock.requests.at(-1).query.get('contact_number'), '61400000000');
 });
 
+test('across_team with an id is refused, because JustCall then changes one copy only', async () => {
+  for (const argv of [
+    ['delete-contact', '--id', '5', '--across_team', 'true'],
+    ['update-contact', '--data', '{"id":5,"across_team":true,"email":"a@b.co"}'],
+    ['update-contact-status', '--data', '{"id":5,"across_team":true,"add_to":["dnd"]}'],
+  ]) assert.match((await justcall(...argv, '--yes')).err, /across_team works only with contact_number/);
+  assert.deepEqual(mock.requests, []);
+  assert.equal((await justcall('delete-contact', '--id', '5', '--across_team', 'false')).code, 0);
+});
+
+test('a delete by number always says that it can reach more than the preview shows', async () => {
+  mock.on['GET /contacts'] = list(people(1));
+  assert.match((await justcall('delete-contact', '--contact_number', '61400000000')).err, /deletes every contact that contains this number/);
+  assert.doesNotMatch((await justcall('delete-contact', '--id', '5')).err, /every contact/);
+});
+
+test('a number that the same team member already holds is refused, with the reason', async () => {
+  const contacts = [{ id: 1, agent_id: 7, contact_number: '61400000001' }, { id: 2, agent_id: 7, contact_number: '61400000002' }, { id: 3, agent_id: 8, contact_number: '61400000003' }];
+  contactBook(mock, contacts);
+  const change = (id) => justcall('update-contact', '--data', JSON.stringify({ id, contact_number: '61400000002' }), '--yes');
+  const refused = await change(1);
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /already exists for the agent with agent_id 7/);
+  assert.equal(contacts[0].contact_number, '61400000001');
+  assert.equal((await change(3)).code, 0); // another team member's copy
+});
+
 test('a preview of a group message names the members who asked for no messages', async () => {
   mock.on['GET /contacts/blacklist'] = list([{ contact_number: '0400 000 000', status: { blacklist: false, dnd: false, dnm: true } }]);
   const members = [{ type: 'contact', phone_number: '+61400000000' }, { type: 'contact', phone_number: '+61400000001' }];
@@ -454,7 +481,7 @@ test('a recording is saved only when it is one, and only when it is whole', asyn
 });
 
 test('with several accounts, the user must choose', async () => {
-  assert.equal((await stat(accountsPath(env))).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal((await stat(accountsPath(env))).mode & 0o777, 0o600);
   await saveAccount('other', { api_key: 'k2', api_secret: 's2' }, env);
   assert.match((await justcall('users-list')).err, /Add --account with one of: main, other/);
   mock.key = 'k2:s2';
@@ -510,4 +537,133 @@ test('help names every command, and the fields of one', async () => {
   for (const name of Object.keys(ENDPOINTS)) assert.ok(out.includes(`  ${name} `), name);
   assert.match((await justcall('help', 'texts-new')).out, /body\*  string(.|\n)*restrict_once  string, one of: Yes, No/);
   assert.match((await justcall('nonsense')).err, /Unknown command/);
+});
+
+const stopped = async (pattern, ...argv) => {
+  const { code, err } = await justcall(...argv);
+  assert.equal(code, 1, argv.join(' '));
+  assert.match(err, pattern);
+};
+
+test('only the lookups are reads, so no change can run without --yes or go out twice', () => {
+  for (const [name, { method }] of Object.entries(ENDPOINTS)) assert.equal(isRead(name), method === 'GET' || name === 'texts-checkreply', name);
+});
+
+const text = (over = {}) => JSON.stringify({ body: 'Hi', contact_number: '+61400000000', justcall_number: '+61700000000', ...over });
+
+test('a field with more than one phone number, or none, is refused, because its restrictions would not show', async () => {
+  for (const contact_number of ['+61400000000 ext 12', '+61400000000, +61400000001', '6.14E+10', '+614000000001234567']) await stopped(/at most 15, with nothing else/, 'texts-new', '--data', text({ contact_number }), '--yes');
+  for (const field of ['body', 'justcall_number', 'contact_number']) await stopped(new RegExp(`${field} is required`), 'texts-new', '--data', text({ [field]: ' ' }), '--yes');
+  const contact = { ...sample({ type: 'object', fields: ENDPOINTS['create-contact'].body }), other_numbers: [{ label: 'x', number: '' }] };
+  await stopped(/at least 5 digits/, 'create-contact', '--data', JSON.stringify(contact), '--yes');
+  for (const id of ['1e3', '0x10', ' ']) assert.equal((await justcall('delete-contact', '--id', id, '--yes')).code, 1);
+  await stopped(/Usage/, 'sd-delete-contact', ' ', '--yes');
+  assert.deepEqual(mock.requests, []);
+});
+
+test('a time that JustCall could read as "send now" is refused', async () => {
+  for (const schedule_at of ['', 'tomorrow 9am', '2999-02-30 09:00:00', '2999-01-01', '2999-01-01 25:00:00', '2999-01-01T09:00:00', null]) assert.match((await justcall('texts-new', '--data', text({ schedule_at }), '--yes')).err, /schedule_at must be/, schedule_at);
+  await stopped(/in the past/, 'texts-new', '--data', text({ schedule_at: '2020-01-01 00:00:00' }), '--yes');
+  assert.deepEqual(mock.requests, []);
+  mock.on['POST /texts/new'] = { json: { status: 'success' } };
+  assert.equal((await justcall('texts-new', '--data', text({ schedule_at: '2999-12-31 09:00:00' }), '--yes')).code, 0);
+});
+
+test('a write is done only when the answer says so', async () => {
+  for (const json of [{ status: false, message: 'Insufficient credits' }, { status: 500 }, { success: false }, { error: 'Invalid number' }, { errors: ['x'] }, { status: '' }, { status: 'queued' }]) {
+    mock.on['POST /texts/new'] = { json };
+    const sent = await justcall('texts-new', '--data', text(), '--yes');
+    assert.equal(sent.code, 1, JSON.stringify(json));
+  }
+  mock.on['POST /texts/new'] = { status: 303, json: {} };
+  assert.match((await justcall('texts-new', '--data', text(), '--yes')).err, /HTTP 303.*may or may not have happened/);
+  for (const [name, json] of [['initiate-outbound-call', { status: 'success', data: { status: 'failed' } }], ['texts-new', { status: 'success', data: [{ id: 1 }, { id: 2, delivery_status: 'Not Delivered' }] }]]) {
+    mock.on[`${ENDPOINTS[name].method} ${ENDPOINTS[name].route.replace('/v2.1', '')}`] = { json };
+    const data = { ...sample({ type: 'object', fields: ENDPOINTS[name].body }), contact_number: '+61400000000' };
+    assert.match((await justcall(name, '--data', JSON.stringify(data), '--yes')).err, /did not do all of this \(1 /, name);
+  }
+});
+
+test('a --data file must be UTF-8, or the customer gets damaged letters', async () => {
+  const file = path.join(dir, 'body.json');
+  await writeFile(file, Buffer.from(text({ body: 'Caf\xe9' }), 'latin1'));
+  await stopped(/not UTF-8/, 'texts-new', '--data', file, '--yes');
+  await writeFile(file, String.fromCharCode(0xfeff) + text({ body: 'Café' }));
+  mock.on['POST /texts/new'] = { json: { status: 'success' } };
+  assert.equal((await justcall('texts-new', '--data', file, '--yes')).code, 0);
+  assert.equal(mock.writes().at(-1).body.body, 'Café');
+});
+
+test('a recording never replaces a file, and an empty group is not a checked one', async () => {
+  const file = path.join(dir, 'notes.txt');
+  await writeFile(file, 'mine');
+  await stopped(/exists already/, 'call-recording-download', '5', '--out', file);
+  assert.equal(await readFile(file, 'utf8'), 'mine');
+  mock.on['GET /texts/groups/12'] = { json: { members: [], total_members: 3 } };
+  await stopped(/could not be checked/, 'texts-groups-messages-send', '12', '--data', JSON.stringify(sample({ type: 'object', fields: ENDPOINTS['texts-groups-messages-send'].body })));
+});
+
+test('nobody on a do-not-contact list is lost on the way', async () => {
+  const dnm = { blacklist: false, dnd: false, dnm: true };
+  mock.on['GET /contacts'] = list([]);
+  mock.on['GET /contacts/blacklist'] = list([{ id: 0, contact_number: '61499999999', status: dnm }, { id: 0, contact_number: '61400000000', status: dnm }]);
+  assert.deepEqual((await justcall('texts-new', '--data', text())).json().current.restricted, ['dnm']);
+  mock.on['GET /contacts/blacklist'] = list([{ id: 1, contact_number: '61499999999', other_numbers: [{ phone_number: '61400000000' }], status: dnm }]);
+  await stopped(/another number that cannot be read/, 'texts-new', '--data', text());
+  // A saved field that holds more than one phone, or an extension, and a number that does.
+  for (const [saved, to] of [['+61400000000 ext 12', '+61400000000'], ['0400 000 000 / 0498 765 432', '+61400000000'], ['0498 765 432 / 0400 000 000', '+61400000000'], ['+61498765432+61400000000', '+61498765432'],
+    ['04000000000498765432', '+61400000000'], ['+61400000000 12', '+61400000000'], ['+61 (0)400 000 000 12', '+61400000000'], ['+61 0400 000 000-3', '+61400000000'], ['14155550123 101', '+14155550123'], ['+8613800138000', '+8613800138000 12'], ['491701234567', '+49 170 1234567-12'], ['+351 0212 345', '+351 212 345'], ['+216 71 234 567', '+216 071 234 567']]) {
+    mock.on['GET /contacts/blacklist'] = list([{ id: 1, contact_number: saved, status: dnm }]);
+    const answer = await justcall('texts-new', '--data', text({ contact_number: to }));
+    assert.deepEqual(answer.json().current.restricted, ['dnm'], `${saved} ${to}`);
+  }
+  for (const [saved, to] of [['+8613800138000', '+8613800139999'], ['61498765432', '+61400000000']]) {
+    mock.on['GET /contacts/blacklist'] = list([{ id: 1, contact_number: saved, status: dnm }]);
+    assert.deepEqual((await justcall('texts-new', '--data', text({ contact_number: to }))).json().current.restricted, [], `${saved} ${to}`);
+  }
+  mock.on['GET /contacts/blacklist'] = list([{ id: 1, contact_number: '', status: dnm }]);
+  assert.match((await justcall('texts-new', '--data', text())).err, /1 do-not-contact entries have no number that can be read/);
+  mock.on['GET /contacts/blacklist'] = list([{ id: '0', contact_number: '', other_numbers: [{ number: '61499999999' }], status: dnm }, { id: '0', contact_number: '61400000000', status: dnm }]);
+  const two = await justcall('texts-new', '--data', text());
+  assert.deepEqual([two.json().current.restricted, /no number that can be read/.test(two.err)], [['dnm'], false]);
+  mock.on['POST /contacts/bulk-add/blacklist'] = { json: { status: 'success', data: { added: { numbers: ['61400000000'] }, failed: { agent_ids: [3] } } } };
+  await stopped(/did not do all of this \(1 /, 'bulk-add-contacts-to-blacklist', '--data', '{"add_to":["dnd"],"across_team":true,"contact_numbers":["61400000000"]}', '--yes');
+});
+
+test('a number of the wrong length for its country is refused, for your own line too', async () => {
+  for (const contact_number of ['+61400000000-12', '+61 400 000 000 (12)', '+61400000000 1', '+1 415-555-0123 101', '+61400000000 +614', '+6140000000']) await stopped(/has 11/, 'texts-new', '--data', text({ contact_number }));
+  const wrong = JSON.stringify({ members: [{ phone_number: '+6140000000', type: 'contact' }] });
+  mock.on['GET /texts/groups/3'] = { json: { group_name: 'G', members: [{ phone_number: '+6140000000' }] } };
+  assert.equal((await justcall('texts-groups-members-remove', '3', '--data', wrong)).code, 0); // it can still be taken out
+  await stopped(/has 11/, 'texts-groups-members-add', '3', '--data', wrong);
+  for (const justcall_number of ['my line', '12']) await stopped(/every phone number/, 'texts-new', '--data', text({ justcall_number }), '--yes');
+  for (const contact_number of ['+61 0400 000 000', '+61 1300 123 456', '+1 (415) 555-0123', '0400 000 000']) assert.equal((await justcall('texts-new', '--data', text({ contact_number }), '--yes')).code, 0, contact_number);
+});
+
+test('a scheduled time that may be in the past already gives a warning', async () => {
+  const at = (hours) => new Date(Date.now() + hours * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
+  for (const [hours, why] of [[-11, /at once/], [13, /at once/], [15, /^((?!at once).)*$/s]]) assert.match((await justcall('texts-new', '--data', text({ schedule_at: at(hours) }))).err, why, String(hours));
+  await stopped(/in the past/, 'texts-new', '--data', text({ schedule_at: at(-13) }), '--yes');
+  await stopped(/must be written like/, 'texts-new', '--data', text({ schedule_at: `${at(50)} UTC` }), '--yes');
+});
+
+test('an answer that names an error in any form is not a success', async () => {
+  for (const json of [{ status: 'success', errors: { contact_number: ['invalid'] } }, { success: 'false' }]) {
+    mock.on['POST /texts/new'] = { json };
+    await stopped(/not a clear success/, 'texts-new', '--data', text(), '--yes');
+  }
+  mock.on['POST /texts/new'] = { json: { status: 200, data: [{ id: 1 }] } };
+  assert.equal((await justcall('texts-new', '--data', text(), '--yes')).code, 0);
+});
+
+test('a number with its country code is a number', async () => {
+  for (const number of ['+61400000000', '61400000000']) assert.equal((await justcall('call-list', '--contact_number', number, '--per_page', '5')).code, 0);
+});
+
+test('a do-not-call change for one copy says that the others stay', async () => {
+  mock.on['GET /contacts'] = list([]);
+  const change = (more) => justcall('update-contact-status', '--data', JSON.stringify({ contact_number: '61400000000', add_to: ['dnd'], ...more }));
+  assert.match((await change()).err, /only the copies of the person who owns the key/);
+  assert.doesNotMatch((await change({ across_team: true })).err, /only the copies/);
+  assert.match((await justcall('bulk-add-contacts-to-blacklist', '--data', '{"add_to":["dnd"],"contact_numbers":["61400000000"]}')).err, /only the copies/);
 });
