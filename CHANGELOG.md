@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - `across_team` with an `id` is refused. JustCall ignores it there, so "do not call, for the whole team" changed one person's copy and looked finished.
 - The preview of a delete by number always warns that JustCall deletes every contact that contains the number. It used to warn only when nobody had exactly that number.
